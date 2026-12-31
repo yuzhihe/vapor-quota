@@ -22,7 +22,7 @@ remove its plugin entry first. Both plugins use the same settings file and comma
 From your OpenCode config directory (usually `~/.config/opencode`), run:
 
 ```sh
-npm install --prefix ./vapor --no-save --ignore-scripts https://github.com/yuzhihe/vapor-quota/releases/latest/download/vapor-quota.tgz
+npm install --prefix ./vapor --no-save --ignore-scripts --prefer-online https://github.com/yuzhihe/vapor-quota/releases/latest/download/vapor-quota.tgz
 ```
 
 Add the following path to `plugins` in `opencode.json` or `opencode.jsonc`.
@@ -39,8 +39,16 @@ Approve **Vapor Quota** if OpenCode prompts you. The desktop plugin requests
 for the dial in the upper right. It changes to the provider icon when a reading
 is available.
 
-To update, repeat the install command and reload the plugin. To uninstall,
-remove its entry from `plugins`. Your settings stay on disk.
+### Updates
+
+This installation uses a local path. OpenCode skips local paths when checking
+for package updates. To get the [latest release](https://github.com/yuzhihe/vapor-quota/releases/latest),
+run the same install command from the same directory, then reload the plugin.
+Check the version in the panel title. You don't need to edit `plugins` again.
+
+To go back to a previous release, use the URL of `vapor-quota.tgz` from that
+release in the install command. To uninstall, remove the entry from `plugins`.
+Your settings stay on disk.
 
 ## Terminal
 

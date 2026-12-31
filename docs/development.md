@@ -35,9 +35,15 @@ identifiers in a fixture.
 
 ## Release
 
-Update `version` in `package.json` and run `pnpm verify` in a clean checkout.
-`npm pack --ignore-scripts` produces the archive. Check its contents, install
-it in an empty directory and test the exported server, TUI and desktop entries.
-Tag the tested commit `v<version>` and attach the archive as `vapor-quota.tgz`
-to the GitHub release alongside `SHA256SUMS`. The install command depends on
-that filename.
+Update `version` in `package.json`, run `pnpm verify` and merge the change
+into `main`. Tag that commit `v<version>` and push the tag. Use a stable
+version higher than the latest release.
+
+CI checks the tag, builds the plugin and installs the archive in a clean
+directory. It attaches that same `vapor-quota.tgz` and `SHA256SUMS` to a
+draft GitHub release. Review the notes, mention any configuration changes
+and publish the draft as the latest release. Keep both filenames unchanged.
+
+After publishing, follow the README update instructions from a previous
+installation and check the version in the panel. The project uses GitHub
+Releases for distribution. `private: true` prevents accidental npm publication.

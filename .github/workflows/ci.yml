@@ -1,6 +1,10 @@
 name: CI
 
-on: [push, pull_request]
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
 
 permissions:
   contents: read
@@ -17,14 +21,55 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
+      - name: Check release version
+        if: github.ref_type == 'tag'
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
       - run: npm install --global "$(node -p 'require("./package.json").packageManager')"
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
       - name: Check the release archive
         run: |
           archive=$(npm pack --ignore-scripts --silent)
-          npm install --prefix "$RUNNER_TEMP/vapor" --no-save --ignore-scripts "./$archive"
+          mv "$archive" vapor-quota.tgz
+          sha256sum vapor-quota.tgz > SHA256SUMS
+          npm install --prefix "$RUNNER_TEMP/vapor" --no-save --ignore-scripts ./vapor-quota.tgz
+          version=$(node -p 'require("./package.json").version')
           cd "$RUNNER_TEMP/vapor"
-          node --input-type=module -e "const m = await import('vapor-quota'); if (!m.default) throw Error('Missing server plugin')"
-          test -f node_modules/vapor-quota/dist/gui-experimental/plugin.toml
-          test -f node_modules/vapor-quota/dist/tui.js
+          node --input-type=module -e "const m = await import('vapor-quota'); if (m.default?.id !== 'vapor-quota.server') throw Error('Unexpected server plugin')"
+          test "$(node -p 'require("./node_modules/vapor-quota/package.json").version')" = "$version"
+          grep -Fx "version = \"$version\"" node_modules/vapor-quota/dist/gui-experimental/plugin.toml
+          test -s node_modules/vapor-quota/dist/gui-experimental/init.js
+          test -s node_modules/vapor-quota/dist/tui.js
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref_type == 'tag'
+        with:
+          name: release
+          if-no-files-found: error
+          path: |
+            vapor-quota.tgz
+            SHA256SUMS
+
+  draft:
+    needs: test
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - name: Draft release from the tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          test "$latest" != "$GITHUB_REF_NAME"
+          test "$(printf '%s\n' "$latest" "$GITHUB_REF_NAME" | sort -V | tail -1)" = "$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" vapor-quota.tgz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Vapor Quota ${GITHUB_REF_NAME#v}" --generate-notes
