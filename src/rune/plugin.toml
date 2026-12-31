@@ -1,0 +1,6 @@
+id = "vapor-quota"
+name = "Vapor Quota"
+version = "__OQ_VERSION__"
+contract = "1.21"
+entry = "init.js"
+capabilities = ["server-write"]

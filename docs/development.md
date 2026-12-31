@@ -1,0 +1,43 @@
+# Building from source
+
+Use Node.js 24 or 26 and the pnpm version in `package.json`.
+
+```sh
+git clone https://github.com/yuzhihe/vapor-quota.git
+cd vapor-quota
+pnpm install --frozen-lockfile
+pnpm verify
+```
+
+`verify` builds first. The desktop and terminal tests load files from `dist`,
+so running them against an old build can hide a regression. Tests use temporary
+home directories and simulated accounts.
+
+On Windows, the config file tests need permission to create symbolic links.
+If they fail with `EPERM` on `symlink`, use a development environment with
+symlink support or run the suite on Linux.
+
+To try a build locally, point `plugins` in your OpenCode config at the absolute
+path of this directory. Remove any other installation of the plugin first.
+Rebuild after changes and reload the plugin in OpenCode.
+
+## Where to make a change
+
+- `src/core` owns quota readings, account selection and usage history.
+- `src/providers` contains the provider adapters. Shared clients live in `src/lib`.
+- `src/gui` builds the view models. `src/rune` renders the desktop panel.
+- `src/tui` renders the terminal UI. `src/rpc.ts` defines the shared protocol.
+
+For a header change, run `pnpm build` followed by `pnpm test:header`.
+For a provider change, add a simulated response under `tests` and check account
+switches as well as normal refreshes. Do not include real credentials or account
+identifiers in a fixture.
+
+## Release
+
+Update `version` in `package.json` and run `pnpm verify` in a clean checkout.
+`npm pack --ignore-scripts` produces the archive. Check its contents, install
+it in an empty directory and test the exported server, TUI and desktop entries.
+Tag the tested commit `v<version>` and attach the archive as `vapor-quota.tgz`
+to the GitHub release alongside `SHA256SUMS`. The install command depends on
+that filename.

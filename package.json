@@ -1,0 +1,96 @@
+{
+  "name": "vapor-quota",
+  "version": "0.2.9",
+  "private": true,
+  "packageManager": "pnpm@11.29.1",
+  "description": "Provider quotas, reset times and token usage in OpenCode.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "opencode-quota": "./dist/bin/opencode-quota.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./tui": {
+      "types": "./dist/tui.d.ts",
+      "default": "./dist/tui.js"
+    },
+    "./gui-experimental": "./dist/gui-experimental/plugin.toml"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "scripts": {
+    "build": "node .github/scripts/clean-dist.mjs && tsc && tsc -p src/rune && node .github/scripts/copy-data.mjs && node .github/scripts/prepare-tui-dist.mjs && node .github/scripts/build-jsonc.mjs && node .github/scripts/build-gui.mjs",
+    "test": "vp test run",
+    "test:header": "node test-top.mjs",
+    "verify": "pnpm run lint && pnpm run build && pnpm run test:header && pnpm test",
+    "lint": "vp lint",
+    "format": "vp fmt",
+    "pricing:refresh": "node .github/scripts/refresh-modelsdev-pricing.mjs"
+  },
+  "keywords": [
+    "opencode",
+    "plugin",
+    "quota",
+    "usage"
+  ],
+  "author": "yuzhihe",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuzhihe/vapor-quota.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yuzhihe/vapor-quota/issues"
+  },
+  "homepage": "https://github.com/yuzhihe/vapor-quota#readme",
+  "devDependencies": {
+    "@babel/core": "^7.29.21",
+    "@opencode/plugin": "2.6.5",
+    "@opentui/core": "^0.9.19",
+    "@opentui/solid": "^0.9.19",
+    "@types/node": "^22.20.8",
+    "babel-preset-solid": "^1.9.19",
+    "jsonc-parser": "^3.3.1",
+    "solid-js": "^1.9.21",
+    "typescript": "7.1.2",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+    "vite-plus": "1.11.1",
+    "yaml": "^2.9.1"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "~1.9.1"
+  },
+  "peerDependencies": {
+    "@opencode/plugin": ">=2.0.28",
+    "@opentui/core": ">=0.5.17",
+    "@opentui/solid": ">=0.5.17",
+    "solid-js": ">=1.9.0"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": "^22.13.0 || >=23.4.0"
+  }
+}
