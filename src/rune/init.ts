@@ -4,11 +4,17 @@ import { surfaceSettings } from "../gui/surface-settings.js";
 import { createHostSignalFactory } from "../lib/signal.js";
 import { createChoices, createEditors } from "./controls.js";
 import { createDialog } from "./dialog.js";
-import type { RuneSession, RuneContribution, RuneProps, RuneContext } from "./host-types.js";
+import type {
+  RuneSession,
+  RuneContribution,
+  RuneProps,
+  RuneContext,
+  RuneServices,
+} from "./host-types.js";
 import { localClient, localEvents, targetServer, type Scope } from "./rpc-transport.js";
 import { createSettingsPageState } from "./settings-state.js";
 import { registerSettings } from "./settings.js";
-import { addSurfaces, type Screen, createWindowToasts } from "./surfaces.js";
+import { addSurfaces, headerPanel, type Screen, createWindowToasts } from "./surfaces.js";
 
 const plugin: {
   defineWindow(setup: (ctx: RuneContext) => void): object;
@@ -34,6 +40,7 @@ export default plugin.defineWindow((ctx) => {
   const dialog = ctx.GetService("Dialog");
   // Width is a desktop preference shared by windows, independent of the server or account.
   const narrowPanel = ctx.GetService("Store").Value("narrowPanel", false);
+  const refreshOnOpen = ctx.GetService("Store").Value("refreshOnOpen", true);
   const listen = localEvents(server);
   const toasts = createWindowToasts(ctx);
   let windowState: WindowState = { state: "offline" };
@@ -47,8 +54,12 @@ export default plugin.defineWindow((ctx) => {
   let version = 0;
   const contributions: RuneContribution[] = [];
   const choices = createChoices(ctx);
-  const menus = choices?.menu ?? ctx.GetService("Menu");
-  let panel: RuneContribution | undefined;
+  const anchor = headerPanel(ctx);
+  const menus: RuneServices["Menu"] =
+    anchor && choices
+      ? { OpenAsync: (spec) => (anchor.visible() ? anchor.menu : choices.menu).OpenAsync(spec) }
+      : (choices?.menu ?? ctx.GetService("Menu"));
+  let refreshPanel: (() => void) | undefined;
   function invalidate() {
     version++;
     for (const item of contributions) item.Refresh();
@@ -81,7 +92,8 @@ export default plugin.defineWindow((ctx) => {
       windowState.state === "watching" || windowState.state === "unavailable"
         ? windowState.read()
         : undefined;
-    const previousTab = previous && dialog.IsOpen("quota") ? previous.dialog.tab() : "limits";
+    const previousTab =
+      previous && (anchor?.visible() || dialog.IsOpen("quota")) ? previous.dialog.tab() : "limits";
     if (windowState.state === "watching") windowState.stop();
     const serverKey = targetServer(session ? session.serverId : servers.Current());
     let scope: Scope = { server: serverKey };
@@ -136,7 +148,7 @@ export default plugin.defineWindow((ctx) => {
       scope,
       dialogEditors,
       active,
-      () => panel?.Refresh(),
+      () => refreshPanel?.(),
       menus,
     );
     const stopTurns = toasts.watch(scope, quota, listen, active, preferences.preview);
@@ -180,12 +192,17 @@ export default plugin.defineWindow((ctx) => {
         open(tab?: "limits" | "cost" | "tokens", source?: "header") {
           if (!active()) return;
           const fromHeader = source === "header" && tab === "limits";
+          if (fromHeader && anchor?.visible()) {
+            anchor.close();
+            return;
+          }
           if (fromHeader && dialog.IsOpen("quota")) return;
           quotaDialog.settings(false);
           quotaDialog.ask(tab === "cost" || tab === "tokens" ? tab : "limits");
-          dialog.Open("quota");
+          if (fromHeader && anchor) anchor.open();
+          else if (!anchor?.visible()) dialog.Open("quota");
           // Only a deliberate header press counts as Refresh, never a redraw or route restore.
-          if (fromHeader) void refresh();
+          if (fromHeader && refreshOnOpen.Get()) void refresh();
         },
       };
       if (offline) return { ...common, state: "error", snapshot, message: en["window.offline"] };
@@ -236,6 +253,7 @@ export default plugin.defineWindow((ctx) => {
 
   const connections = [
     narrowPanel.Changed.Connect(invalidate),
+    refreshOnOpen.Changed.Connect(invalidate),
     sessions.RoutedChanged.Connect(route),
     sessions.Changed.Connect(route),
     ...(servers.Changed ? [servers.Changed.Connect(route)] : []),
@@ -272,13 +290,14 @@ export default plugin.defineWindow((ctx) => {
       dialogEditors.dispose();
       settingsEditors.dispose();
       for (const connection of connections) connection.Disconnect();
+      if (anchor?.visible()) anchor.close();
       if (dialog.IsOpen("quota")) dialog.Close();
       for (const item of contributions) item.Withdraw();
     }),
   ];
   connect();
-  const desktop = { ctx, layout, current, menus, narrowPanel };
-  const surfaces = addSurfaces(desktop, dialogEditors);
-  panel = surfaces.dialog;
+  const desktop = { ctx, layout, current, menus, narrowPanel, refreshOnOpen };
+  const surfaces = addSurfaces(desktop, dialogEditors, anchor);
+  refreshPanel = surfaces.refreshPanel;
   contributions.push(...surfaces.contributions, registerSettings(desktop, settingsEditors));
 });

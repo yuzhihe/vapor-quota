@@ -61,10 +61,11 @@ Your settings stay on disk.
 
 ## Network and privacy
 
-OpenAI and Claude readings can come from normal model responses. Opening
+OpenAI and Claude readings can come from normal model responses. By default, opening
 **Limits** from the desktop header runs **Refresh** once, which can contact
 all enabled providers, including custom endpoints. To see cached readings
-without requesting that refresh, open **Vapor Quota** from the command palette.
+without requesting that refresh, disable **Refresh on open** or open
+**Vapor Quota** from the command palette. **Refresh** remains available in both modes.
 Other providers may run scheduled checks.
 
 Usage is calculated from local OpenCode history. The plugin can download prices

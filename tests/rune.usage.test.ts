@@ -790,13 +790,18 @@ describe("Rune usage dialog", () => {
     expect(bar().children).toHaveLength(2);
     h.dispose();
   });
-  it("keeps group preferences through provider filtering and expands a single level in place", async () => {
+  it("keeps group preferences through provider filtering and expands single-child groups in place", async () => {
     const h = await loaded();
     const select = (value: string) => keyed(h.status(), "filter.provider").onChange!({ value });
     const count = h.calls.length;
     keyed(h.status(), "group").onChange!({ value: "provider" });
-    expect(keyed(h.status(), "breakdown.anthropic").onPress).toBeUndefined();
-    expect(text(keyed(h.status(), "breakdown.anthropic"))).toContain("opus");
+    const anthropic = keyed(h.status(), "breakdown.anthropic");
+    expect(anthropic.onPress).toBeTypeOf("function");
+    expect(text(anthropic)).not.toContain("opus");
+    anthropic.onPress!();
+    expect(keyed(h.status(), "part.anthropic\nopus").onPress).toBeUndefined();
+    keyed(h.status(), "breakdown.anthropic").onPress!();
+    expect(nodes(h.status()).some((n) => n.key === "part.anthropic\nopus")).toBe(false);
     keyed(h.status(), "breakdown.openai").onPress!();
     expect(keyed(h.status(), "part.openai\nsol").onPress).toBeUndefined();
     select("openai");
@@ -815,7 +820,11 @@ describe("Rune usage dialog", () => {
     expect(keyed(h.status(), "group").value).toBe("provider");
     keyed(h.status(), "group").onChange!({ value: "type" });
     expect(text(keyed(h.status(), "breakdown.cacheRead"))).toContain("38.2%");
-    expect(keyed(h.status(), "breakdown.cacheWrite").onPress).toBeUndefined();
+    const cacheWrite = keyed(h.status(), "breakdown.cacheWrite");
+    expect(cacheWrite.onPress).toBeTypeOf("function");
+    expect(text(cacheWrite)).not.toContain("sol");
+    cacheWrite.onPress!();
+    expect(keyed(h.status(), "part.openai\nsol")).toBeDefined();
     expect(h.calls).toHaveLength(count);
     h.dispose();
   });

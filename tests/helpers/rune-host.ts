@@ -171,6 +171,7 @@ export function host(
   chartTheme?: "dark" | "light",
   Menu?: RuneServices["Menu"],
   customChoices = false,
+  store = new Map<string, boolean>(),
 ) {
   let session = initial;
   let selectedServer = initialSelectedServer;
@@ -214,16 +215,22 @@ export function host(
   const visibility = signal<boolean>();
   const popovers = new Map<string, Parameters<NonNullable<RuneContext["AddPopover"]>>[0]>();
   let activePopover = "";
+  let placement: Parameters<RuneServices["Popover"]["Open"]>[0] | undefined;
+  const storeSignals = new Map<string, ReturnType<typeof signal<boolean>>>();
   const services: RuneServices = {
     Store: {
-      Value(_name, initial) {
-        let value = initial;
-        const Changed = signal<boolean>();
+      Value(name, initial) {
+        if (!store.has(name)) store.set(name, initial);
+        let Changed = storeSignals.get(name);
+        if (!Changed) {
+          Changed = signal<boolean>();
+          storeSignals.set(name, Changed);
+        }
         return {
-          Get: () => value,
+          Get: () => store.get(name) ?? initial,
           Set(next) {
-            if (next === value) return;
-            value = next;
+            if (next === (store.get(name) ?? initial)) return;
+            store.set(name, next);
             Changed.emit(next);
           },
           Changed,
@@ -231,8 +238,9 @@ export function host(
       },
     },
     Popover: {
-      Open({ id }) {
-        activePopover = id;
+      Open(spec) {
+        placement = spec;
+        activePopover = spec.id;
       },
       Close() {
         activePopover = "";
@@ -430,6 +438,8 @@ export function host(
   }
   return {
     ui,
+    placement: () => placement,
+    dismissPopover: () => services.Popover.Close(),
     choices() {
       return activePopover ? (popovers.get(activePopover)?.render(view) as Tree) : null;
     },

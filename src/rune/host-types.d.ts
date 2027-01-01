@@ -51,6 +51,7 @@ export type RuneLayout = {
   shrink?: boolean;
   minW?: number;
   minH?: number;
+  maxH?: number;
   maxW?: number;
 };
 export type RuneBox = RuneLayout & {
@@ -248,7 +249,14 @@ export type RuneServices = {
     };
   };
   Popover: {
-    Open(spec: { id: string; anchorKey: string; triggerKey: string; gap: number }): void;
+    Open(spec: {
+      id: string;
+      anchorKey: string;
+      triggerKey: string;
+      gap: number;
+      side?: "bottom";
+      align?: "end";
+    }): void;
     IsOpen(id: string): boolean;
     Close(): void;
   };
@@ -294,7 +302,7 @@ export type RuneContext = {
   CreateEditor(initial?: string): RuneEditor;
   AddPopover?(spec: {
     id: string;
-    width: number;
+    width?: number;
     render(view: RuneView): RuneNode | null;
   }): RuneContribution;
   AddSettingsPage(spec: {

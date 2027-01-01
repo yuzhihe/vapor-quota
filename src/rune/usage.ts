@@ -796,7 +796,7 @@ function breakdown({
       number("cost", cost),
     ];
   }
-  function label(row: DetailRow, child: boolean, model?: string) {
+  function label(row: DetailRow, child: boolean) {
     const title = row.type ? t("usage.type." + row.type) : row.name;
     const hint = row.type === "input" ? t("usage.inputHelp") : undefined;
     const parts = [
@@ -829,24 +829,10 @@ function breakdown({
         ...nameColumn,
         pl: child ? 12 : 0,
         align: "center",
-        gap: model ? 8 : 10,
-        wrap: !!model || row.cacheHit !== undefined,
+        gap: 10,
+        wrap: row.cacheHit !== undefined,
       },
-      [
-        ...parts,
-        ...(model
-          ? [
-              ui.text(model, {
-                size: 12,
-                lineHeight: 16.8,
-                color: colors.dim,
-                wrap: true,
-                shrink: true,
-                minW: 0,
-              }),
-            ]
-          : []),
-      ],
+      parts,
     );
   }
   const header = single
@@ -867,8 +853,7 @@ function breakdown({
       );
   const spacer = () => ui.box({ w: compact ? 12 : 14 });
   const lines = rows.slice(0, limit).map((row) => {
-    const sole = by !== "model" && row.children.length === 1 ? row.children[0].name : undefined;
-    const canOpen = !sole && row.children.length > 0;
+    const canOpen = row.children.length > 0;
     const open = canOpen && row.key === expanded;
     const title = row.type ? t("usage.type." + row.type) : row.name;
     return ui.col(
@@ -893,7 +878,7 @@ function breakdown({
                 : {}),
             },
             [
-              label(row, false, sole),
+              label(row, false),
               ...columns(row),
               canOpen ? chevron(open, dark, compact ? 12 : 14) : spacer(),
             ],

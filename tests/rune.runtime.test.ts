@@ -212,6 +212,34 @@ describe("shipped Rune window in a restricted VM", () => {
     h.dispose();
   });
 
+  it("skips header refresh when Refresh on open is off, including empty readings and reopen", async () => {
+    const store = new Map<string, boolean>([["refreshOnOpen", false]]);
+    const h = host(first, null, "", undefined, undefined, false, store);
+    const press = () => keyed(h.strip()!, "quota-header").onPress!();
+    press();
+    expect(h.open).toHaveBeenCalledTimes(1);
+    expect(h.calls.map((call) => call.method)).toEqual(["snapshot"]);
+    expect(JSON.stringify(h.status())).toContain("Asking the server");
+    h.calls[0].finish(answer("Orchid", 1));
+    await settle();
+    expect(JSON.stringify(h.status())).toContain("Orchid");
+    h.open.mockClear();
+    press();
+    expect(h.calls.map((call) => call.method)).toEqual(["snapshot"]);
+    h.open.mockClear();
+    press();
+    expect(h.calls.map((call) => call.method)).toEqual(["snapshot"]);
+    named(h.status(), "Refresh").onPress!();
+    expect(h.calls[1]).toMatchObject({
+      method: "refresh",
+      input: { reason: "manual", sessionID: "a" },
+    });
+    h.calls[1].finish(answer("Updated", 2));
+    await settle();
+    expect(JSON.stringify(h.status())).toContain("Updated");
+    h.dispose();
+  });
+
   it("opens Limits from the optional composer and command without a provider refresh", async () => {
     const h = await loaded(answer("Orchid", 1, { "statusLine.composerPill": true }));
     const event = { type: "press", ...props };

@@ -20,6 +20,7 @@ import {
 
 const chart = "layout.mistChart";
 const panelWidth = "layout.panelWidth";
+const refreshOnOpenKey = "layout.refreshOnOpen";
 const priceLabel = (source: unknown) =>
   source === "runtime" ? "Downloaded" : source === "bundled" ? "Bundled" : "Automatic";
 const pricing = [
@@ -37,6 +38,7 @@ const resets = ["toast.show", "toast.seconds", "providers.checking.waitForQuotaR
 const labels: Record<string, string> = {
   [chart]: "Muted chart colors",
   [panelWidth]: "Panel width",
+  [refreshOnOpenKey]: "Refresh on open",
   "toast.show": "Reset notifications",
   "toast.seconds": "Duration",
   "providers.checking.waitForQuotaReset": "Wait before retrying",
@@ -921,6 +923,7 @@ export function renderPage(
   );
   const source = String(draft.value(pricing[0]));
   const narrow = desktop.narrowPanel.Get();
+  const { refreshOnOpen } = desktop;
   const selectWidth = (next: boolean) => {
     if (next !== narrow) desktop.narrowPanel.Set(next);
   };
@@ -968,6 +971,20 @@ export function renderPage(
   );
   const data = [
     row(panelWidth, title(panelWidth), widths),
+    ruleLine(),
+    row(
+      refreshOnOpenKey,
+      title(refreshOnOpenKey),
+      toggle(
+        refreshOnOpenKey,
+        title(refreshOnOpenKey),
+        refreshOnOpen.Get(),
+        (next) => refreshOnOpen.Set(next),
+        false,
+      ),
+      undefined,
+      () => refreshOnOpen.Set(!refreshOnOpen.Get()),
+    ),
     ruleLine(),
     ...fields([chart]),
     disclosure("pricing", "API pricing", priceLabel(source)),
@@ -1031,10 +1048,12 @@ export function registerSettings(desktop: Desktop, editors: Editors) {
     title: en["settings.title"],
     description: en["window.title"],
     icon: "quota-vapor",
-    entries: [...resets, panelWidth, chart, ...pricing, ...advanced].map((id) => ({
-      id,
-      title: title(id),
-    })),
+    entries: [...resets, panelWidth, refreshOnOpenKey, chart, ...pricing, ...advanced].map(
+      (id) => ({
+        id,
+        title: title(id),
+      }),
+    ),
     render(_view, props) {
       const screen = desktop.current();
       return editors.render(() =>

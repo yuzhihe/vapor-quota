@@ -10,8 +10,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 const path = "/home/example/opencode-quota/settings.jsonc";
-async function loaded(file = path, custom = true, enabled = false) {
-  const h = host();
+async function loaded(file = path, custom = true, enabled = false, store?: Map<string, boolean>) {
+  const h = host(undefined, undefined, undefined, undefined, undefined, false, store);
   const saved = clientSettings({ settings: defaultSettings(), fromFile: [], issues: [] });
   if (custom)
     saved.custom.push({
@@ -104,6 +104,23 @@ describe("Vapor settings", () => {
     expect(h.call("saveSettings").input).toEqual({ patch: { layout: { mistChart: true } } });
     expect(h.calls.map((c) => c.method)).not.toContain("refresh");
     h.dispose();
+  });
+  it("remembers Refresh on open as a desktop preference without refreshing", async () => {
+    const store = new Map<string, boolean>();
+    const h = await loaded(path, false, false, store);
+    const control = h.control("layout.refreshOnOpen");
+    expect(control).toMatchObject({ role: "switch", w: 32, h: 32 });
+    expect(control.label).toBe("Refresh on open: On");
+    control.onPress!();
+    expect(store.get("refreshOnOpen")).toBe(false);
+    expect(h.control("layout.refreshOnOpen").label).toBe("Refresh on open: Off");
+    expect(h.calls.map((c) => c.method)).not.toContain("refresh");
+    expect(h.writes()).toHaveLength(0);
+    h.dispose();
+    const restarted = await loaded(path, false, false, store);
+    expect(restarted.control("layout.refreshOnOpen").label).toBe("Refresh on open: Off");
+    expect(restarted.calls.map((c) => c.method)).not.toContain("refresh");
+    restarted.dispose();
   });
   it("uses the same sections in both locations and scopes search to live controls", async () => {
     const h = await loaded();
