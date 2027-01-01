@@ -33,6 +33,12 @@ For a provider change, add a simulated response under `tests` and check account
 switches as well as normal refreshes. Do not include real credentials or account
 identifiers in a fixture.
 
+## Planned features
+
+Keep ideas awaiting approval in the [backlog](../BACKLOG.md). When a feature
+is implemented and verified, remove its entry and add it to the changelog in
+the same commit. Only completed changes belong in release notes.
+
 ## Release
 
 Record user-visible changes under `## Unreleased` in [CHANGELOG.md](../CHANGELOG.md)
