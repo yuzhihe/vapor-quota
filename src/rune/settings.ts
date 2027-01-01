@@ -35,6 +35,7 @@ const advanced = [
 ];
 const resets = ["toast.show", "toast.seconds", "providers.checking.waitForQuotaReset"];
 const labels: Record<string, string> = {
+  [chart]: "Muted chart colors",
   [panelWidth]: "Panel width",
   "toast.show": "Reset notifications",
   "toast.seconds": "Duration",
@@ -48,26 +49,26 @@ const labels: Record<string, string> = {
   "providers.cursor.billingCycleStartDay": "Billing day",
   "providers.opencode.monthlyLimitUsd": "Monthly limit",
   "system.exportFile": "Export quota as JSON",
-  "system.telemetry": "Telemetry",
+  "system.telemetry": "OpenTelemetry metrics",
   "statusLine.show": "Session header",
-  "statusLine.composerPill": "Message box indicator",
+  "statusLine.composerPill": "Quota above message box",
 };
 const title = (key: string) => labels[key] ?? t("setting." + key);
 const hints: Record<string, string> = {
-  "toast.show": "Notify me when a new reading confirms a reset.",
-  "providers.checking.waitForQuotaReset":
-    "Retry one minute after the expected reset, up to five hours per wait.",
+  [chart]: "",
+  "toast.show": "",
+  "providers.checking.waitForQuotaReset": "Retry 1 min after reset. Wait up to 5 hours.",
   "providers.openai.codexCliSource": "Use the matching local ChatGPT sign-in.",
-  "providers.openai.resetCredits": "Show available manual resets for each account.",
-  "system.exportFile": "Update a local file when quota changes.",
-  "system.telemetry": "Send quota and cache age metrics through OpenTelemetry.",
-  "providers.pricing.refreshConnectedProviders":
-    "Match additional providers locally using models.dev prices.",
+  "providers.openai.resetCredits": "",
+  "system.exportFile": "",
+  "system.telemetry": "",
+  "statusLine.show": "",
+  "statusLine.composerPill": "",
+  "providers.pricing.refreshConnectedProviders": "Use models.dev prices for connected providers.",
 };
 const reviews: Record<string, string> = {
-  "system.exportFile": "The local JSON file can contain account names and usage. Keep it private.",
-  "system.telemetry":
-    "Your configured OpenTelemetry destination will receive quota and cache age metrics.",
+  "system.exportFile": "The JSON file may include account names and usage.",
+  "system.telemetry": "Send quota and cache age to your OpenTelemetry endpoint?",
   "providers.openai.codexCliSource":
     "Read the local Codex sign-in for the matching ChatGPT account.",
   "providers.openai.resetCredits": "A manual refresh may also check when available resets expire.",
@@ -330,7 +331,10 @@ export function renderPage(
       };
       input = toggle(key, label, value === true, set, false);
       const help = "setting." + key + ".description";
-      const description = hints[key] ?? (Object.hasOwn(en, help) ? t(help) : undefined);
+      const description =
+        key === "statusLine.composerPill" && !draft.value("statusLine.show")
+          ? "Requires the session header."
+          : (hints[key] ?? (Object.hasOwn(en, help) ? t(help) : undefined)) || undefined;
       return ui.col({ key: "switch." + key, w: "full", layout: true }, [
         row(key, label, input, description, () => set(value !== true)),
         ...reviewed(key, reviews[key], () => change(true)),
@@ -562,8 +566,8 @@ export function renderPage(
             last,
             ui.text(
               id === "cursor"
-                ? "Enter a monthly amount to override your plan. Leave the billing day blank for calendar months."
-                : "Leave blank to use the console budget or credit limit.",
+                ? "Leave billing day blank for calendar months."
+                : "Blank uses your console budget or credit limit.",
               { size: 12, lineHeight: 18, color: colors.hint, wrap: true, px: inset, pt: 6, pb: 4 },
             ),
           ]),
@@ -588,15 +592,25 @@ export function renderPage(
       !draft.changedSinceReview(id) &&
       !busy;
     const review = state.review();
-    const description = [
+    const warning = [
       draft.changedSinceReview(id) ? t("providers.custom.changed") : "",
-      request
-        ? t("providers.custom.remote", { key: request.key, url: request.url })
-        : t("providers.custom.local"),
       request?.insecure ? t("providers.custom.insecure") : "",
     ]
       .filter(Boolean)
       .join(" ");
+    // Long uninterrupted URLs and credential names must stay readable in confirmations.
+    const description = [
+      request
+        ? t("providers.custom.remote", {
+            key: request.key.replace(", else ", " or "),
+            url: request.url,
+          })
+        : t("providers.custom.local"),
+      warning,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .replace(/(\S{24})(?=\S)/gu, "$1\u200b");
     const apply = (on: boolean) => {
       if (draft.saved()?.custom.find((item) => item.id === id)?.fingerprint === entry.fingerprint)
         state.edit(() => draft.switchCustom(id, on));
@@ -637,8 +651,7 @@ export function renderPage(
                 color: colors.ink,
                 wrap: true,
               }),
-              ui.text(description, { size: 13, lineHeight: 20.8, color: colors.dim, wrap: true }),
-              ui.text(request ? "This sends one quota request." : "This checks local usage only.", {
+              ui.text(description, {
                 size: 13,
                 lineHeight: 20.8,
                 color: colors.dim,
@@ -752,7 +765,7 @@ export function renderPage(
               [
                 row(
                   testKey,
-                  "Quota request",
+                  request ? "Quota endpoint" : "Local estimate",
                   ui.row(
                     {
                       ...interactive,
@@ -777,15 +790,20 @@ export function renderPage(
                   ),
                 ),
                 ui.col({ w: "full", gap: 6, px: inset, pt: 6, pb: 4 }, [
-                  ui.text(description, {
-                    size: 12,
-                    lineHeight: 18,
-                    color:
-                      draft.changedSinceReview(id) || request?.insecure
-                        ? "status-danger-strong"
-                        : colors.hint,
-                    wrap: true,
-                  }),
+                  ...(request
+                    ? [
+                        ui.text(request.url, {
+                          size: 12,
+                          lineHeight: 18,
+                          color: colors.hint,
+                          w: "full",
+                          minW: 0,
+                          truncate: true,
+                          help: request.url,
+                        }),
+                      ]
+                    : []),
+                  ...(warning ? [note(warning, true)] : []),
                   ...(test && "message" in test
                     ? [
                         ui.row({ w: "full", gap: 5, align: "center" }, [
@@ -802,35 +820,13 @@ export function renderPage(
                         ]),
                       ]
                     : []),
-                  ui.text(
-                    "Add or edit entries under providers.custom. Use credential names only.",
-                    { size: 12, lineHeight: 18, color: colors.hint, wrap: true },
-                  ),
-                  ...(isSettingsFilePath(path)
-                    ? [
-                        ui.box({ w: "full", px: 8, py: 6, radius: 3, fill: colors.edge }, [
-                          ui.text(path, {
-                            size: 12,
-                            lineHeight: 18,
-                            mono: true,
-                            color: colors.ink,
-                            wrap: true,
-                          }),
-                        ]),
-                      ]
-                    : []),
                 ]),
               ],
               true,
             ),
           ]
         : []),
-      ...reviewed(
-        key,
-        `Enable ${label} for future quota checks? ${description}`,
-        () => apply(true),
-        entry.fingerprint,
-      ),
+      ...reviewed(key, `Enable ${label}? ${description}`, () => apply(true), entry.fingerprint),
     );
   }
   const section = state.section(
@@ -871,15 +867,19 @@ export function renderPage(
           grow: 1,
           wrap: true,
         }),
-        ui.text(detail, {
-          ...body,
-          color: colors.dim,
-          textAlign: "end",
-          shrink: true,
-          minW: 0,
-          truncate: true,
-          help: detail,
-        }),
+        ...(detail
+          ? [
+              ui.text(detail, {
+                ...body,
+                color: colors.dim,
+                textAlign: "end",
+                shrink: true,
+                minW: 0,
+                truncate: true,
+                help: detail,
+              }),
+            ]
+          : []),
         chevron(open, dark),
       ],
     );
@@ -891,25 +891,15 @@ export function renderPage(
       providers.push(
         details("custom", [
           ui.col({ w: "full", gap: 6 }, [
-            ui.text(
-              "Add a definition under providers.custom in the settings file. Reference credentials by name, then review the request here before enabling it.",
-              { size: 12, lineHeight: 18, color: colors.hint, wrap: true, px: inset, pt: 6, pb: 4 },
-            ),
-            ...(isSettingsFilePath(path)
-              ? [
-                  ui.box({ px: inset, w: "full" }, [
-                    ui.box({ px: 8, py: 6, radius: 3, fill: colors.edge, w: "full" }, [
-                      ui.text(path, {
-                        size: 12,
-                        lineHeight: 18,
-                        mono: true,
-                        color: colors.ink,
-                        wrap: true,
-                      }),
-                    ]),
-                  ]),
-                ]
-              : []),
+            ui.text("Add providers under providers.custom in settings.jsonc.", {
+              size: 12,
+              lineHeight: 18,
+              color: colors.hint,
+              wrap: true,
+              px: inset,
+              pt: 6,
+              pb: 4,
+            }),
           ]),
         ]),
       );
@@ -1001,53 +991,23 @@ export function renderPage(
           () => void state.download(),
           prices.state === "saving",
         ),
-        "message" in prices
-          ? prices.message
-          : "Usage shows estimated API costs. Your actual bill may differ.",
+        "message" in prices ? prices.message : undefined,
       ),
     );
     data.push(details("pricing", data.splice(start)));
   }
   if (section !== "pricing" && section !== "advanced") data.push(ruleLine());
-  data.push(disclosure("advanced", "Advanced", "Export, telemetry & files"));
+  data.push(disclosure("advanced", "Advanced", ""));
   if (section === "advanced") {
     const start = data.length;
     data.push(...fields(advanced));
     if (isSettingsFilePath(path))
       data.push(
-        ui.col({ w: "full", px: inset, pb: 4, gap: 6 }, [
-          // The path and its help belong below the row, not in the switch label.
-          target === "file.path"
-            ? ui.settingsRow(
-                { id: "file.path", title: "Settings file" },
-                button("Copy path", () => copy(path)),
-              )
-            : ui.row({ w: "full", minH: 39, align: "center", gap: 12 }, [
-                ui.text("Settings file", {
-                  size: 14,
-                  lineHeight: 19.6,
-                  weight: "medium",
-                  color: colors.ink,
-                  grow: 1,
-                }),
-                button("Copy path", () => copy(path)),
-              ]),
-          ui.box({ w: "full", px: 8, py: 6, radius: 3, fill: colors.edge }, [
-            ui.text(path, {
-              size: 12,
-              lineHeight: 18,
-              mono: true,
-              color: colors.ink,
-              wrap: true,
-            }),
-          ]),
-          ui.text("Edit the export and Claude CLI paths in this file.", {
-            size: 12,
-            lineHeight: 18,
-            color: colors.hint,
-            wrap: true,
-          }),
-        ]),
+        row(
+          "file.path",
+          "Settings file",
+          button("Copy path", () => copy(path)),
+        ),
       );
     const report = state.info.status;
     data.push(

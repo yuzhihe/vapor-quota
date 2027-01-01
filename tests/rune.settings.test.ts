@@ -202,8 +202,14 @@ describe("Vapor settings", () => {
       nodes(h.control("options.custom.sample"))
         .map((n) => n.text)
         .join(" "),
-    ).toMatch(/SAMPLE_KEY.*http:\/\/example.test\/quota.*unencrypted/u);
+    ).toMatch(/http:\/\/example.test\/quota.*unencrypted/u);
     h.control("custom.sample").onPress!();
+    expect(
+      nodes(h.status())
+        .map((n) => n.text)
+        .join(" ")
+        .replaceAll("\u200b", ""),
+    ).toMatch(/SAMPLE_KEY.*http:\/\/example.test\/quota.*unencrypted/u);
     expect(h.writes()).toHaveLength(0);
     named(h.status(), "Enable").onPress!();
     expect(h.call("saveSettings").input).toEqual({
@@ -351,6 +357,26 @@ describe("Vapor settings", () => {
     expect(h.calls.some((c) => c.method === "refresh")).toBe(false);
     h.dispose();
   });
+  it.each([true, false])(
+    "keeps long paths out of settings and copies them exactly (narrow: %s)",
+    async (narrow) => {
+      const file = `C:\\Users\\${"long-profile-".repeat(9)}\\.config\\opencode\\opencode-quota\\settings.jsonc`;
+      const h = await loaded(file, true, true);
+      h.side.narrow = narrow;
+      h.control("disclose.custom.sample").onPress!();
+      const endpoint = named(h.status(), "http://example.test/quota");
+      expect(endpoint).toMatchObject({ truncate: true, help: endpoint.text, minW: 0 });
+      expect(JSON.stringify(h.status())).not.toContain("long-profile");
+      named(h.status(), "Test").onPress!();
+      expect(JSON.stringify(h.status())).toContain("SAMPLE_KEY");
+      named(h.status(), "Cancel").onPress!();
+      named(h.status(), "Expand Advanced").onPress!();
+      expect(JSON.stringify(h.status())).not.toContain("long-profile");
+      named(h.status(), "Copy path").onPress!();
+      expect(h.copy).toHaveBeenCalledWith(file);
+      h.dispose();
+    },
+  );
   it("copies only validated paths and diagnostics", async () => {
     const h = await loaded();
     named(h.page("system.telemetry"), "Copy path").onPress!();
