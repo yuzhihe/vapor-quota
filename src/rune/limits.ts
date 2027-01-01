@@ -81,6 +81,7 @@ function account(
   inset: number,
   panelWidth: number,
   labelWidth: number,
+  showReset: boolean,
   bars: boolean,
   now: number,
   i18n: RuneServices["I18n"],
@@ -194,6 +195,27 @@ function account(
     nodes.push(ui.text(card.error, { ...body, pt: 5, wrap: true, color: "status-danger-strong" }));
   for (const [index, row] of card.rows.entries()) {
     const key = "limit." + row.id + "." + index;
+    if (row.balanceShare !== undefined) {
+      const share = Math.round(row.balanceShare * 10) / 10;
+      const hint = `${row.name}: ${row.value} · ${share}% of balance plus total spent`;
+      nodes.push(
+        ui.col({ key, w: "full", gap: 5, pt: nodes.length ? 6 : 0, help: hint }, [
+          ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
+            ui.text(row.name, { ...muted, grow: 1, wrap: true }),
+            ui.text(row.value, { ...body, weight: "semibold", color: colors.ink, wrap: true }),
+            ui.text(`${share}%`, muted),
+          ]),
+          ...(bars
+            ? [
+                ui.box({ key: "meter", w: room, h: 8, help: hint, label: hint }, [
+                  quotaMonoBar(row.balanceShare, room, false, { dim: colors.dim, background }),
+                ]),
+              ]
+            : []),
+        ]),
+      );
+      continue;
+    }
     if (row.percent === undefined) {
       nodes.push(
         ui.row({ key, w: "full", pt: nodes.length ? 8 : 0, align: "center", gap: 6, wrap: true }, [
@@ -211,7 +233,7 @@ function account(
         ? row.percent < (name === "5h" ? 30 : 20)
         : row.level === "low";
     const { timeWidth, valueWidth, gap } = columns(panelWidth);
-    const available = room - labelWidth - timeWidth - valueWidth - 3 * gap;
+    const available = room - labelWidth - valueWidth - 2 * gap - (showReset ? timeWidth + gap : 0);
     const stacked = available < (small ? 35 : 40);
     const width = stacked ? room : available;
     const { fill, even } = barPositions(display.words, row);
@@ -251,7 +273,7 @@ function account(
         weight: "semibold",
         color: colors.ink,
       }),
-      countdown(row, now, i18n, timeWidth, dark),
+      ...(showReset ? [countdown(row, now, i18n, timeWidth, dark)] : []),
     ];
     nodes.push(
       ui.col(
@@ -309,14 +331,18 @@ export function limits(
         color: screen.state === "error" ? "status-danger-strong" : colors.dim,
       }),
     );
-  if (!snapshot) return content;
+  const list: [string, string][] = [];
+  if (!snapshot) return { nodes: content, list, pick: undefined };
   const now = Date.now();
   const display = displayOf(snapshot, screen.preferences.draft()?.saved() ? settings : undefined);
   const cards = limitCards(
     snapshot,
-    { ...display, rows: { ...display.rows, sidebar: settings.statusLine } },
+    {
+      ...display,
+      words: { ...display.words, customProviderPrefix: false },
+      rows: { ...display.rows, sidebar: settings.statusLine },
+    },
     now,
-    provider,
   );
   if (!cards.length) {
     content.push(
@@ -330,14 +356,33 @@ export function limits(
   const { timeWidth, valueWidth, gap } = columns(width);
   const room = Math.max(80, innerWidth - 2 * inset);
   const sections = new Map<string, LimitCard[]>();
+  const icons = new Map<string, string>();
+  const sources = Object.entries(snapshot.customRowProviders ?? {}).sort(
+    ([a], [b]) => b.length - a.length,
+  );
   for (const card of cards) {
-    const group = sections.get(card.providerId) ?? [];
+    // The shared selector keeps the account on ambiguous names and partial errors.
+    const custom = card.providerId === "quota-providers" && !card.account && !card.error;
+    const source =
+      custom && card.rows.length
+        ? sources.find(([prefix]) => card.rows.every((row) => row.id.startsWith(prefix)))
+        : undefined;
+    const id = source ? source[0] : custom ? `custom:${card.name}` : card.providerId;
+    const group = sections.get(id) ?? [];
+    if (!group.length) {
+      const label = snapshot.providers.find((p) => p.providerId === card.providerId)?.label;
+      list.push([id, custom ? card.name : (label ?? card.name)]);
+      icons.set(id, providerIcon(source?.[1] ?? card.providerId));
+    }
     group.push(card);
-    sections.set(card.providerId, group);
+    sections.set(id, group);
   }
-  for (const [id, accounts] of sections) {
-    const name = snapshot.providers.find((p) => p.providerId === id)?.label ?? accounts[0].name;
+  const pick = provider && sections.has(provider) ? provider : undefined;
+  for (const [id, name] of list) {
+    if (pick && id !== pick) continue;
+    const accounts = sections.get(id)!;
     const rows = accounts.flatMap((card) => card.rows).filter((row) => row.percent !== undefined);
+    const showReset = rows.some((row) => row.resetsAtMs !== undefined);
     const labelWidth = Math.min(
       Math.floor(room * 0.32),
       Math.max(
@@ -349,14 +394,16 @@ export function limits(
       ),
     );
     const captions =
-      room >= 210
+      room >= 210 && rows.length
         ? [
             ui.text(display.words.percent === "used" ? "Used" : "Remaining", {
               ...muted,
               w: valueWidth,
               textAlign: "end",
             }),
-            ui.text("Resets in", { ...muted, w: timeWidth, textAlign: "end" }),
+            ...(showReset
+              ? [ui.text("Resets in", { ...muted, w: timeWidth, textAlign: "end" })]
+              : []),
           ]
         : [];
     content.push(
@@ -372,7 +419,7 @@ export function limits(
         [
           ui.row({ w: "full", minH: 20.6, pb: 1, align: "center", gap, pl: 3, pr: inset }, [
             ui.row({ gap: 8, grow: 1, shrink: true, minW: 0, align: "center" }, [
-              ui.icon(providerIcon(id), { size: 18, color: colors.dim }),
+              ui.icon(icons.get(id)!, { size: 18, color: colors.dim }),
               ui.text(name, {
                 size: 14,
                 lineHeight: 19.6,
@@ -396,6 +443,7 @@ export function limits(
               inset,
               width,
               labelWidth,
+              showReset,
               settings.layout.bar !== "none",
               now,
               i18n,
@@ -406,5 +454,5 @@ export function limits(
       ),
     );
   }
-  return content;
+  return { nodes: content, list, pick };
 }

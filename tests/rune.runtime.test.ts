@@ -25,6 +25,68 @@ afterEach(() => {
 });
 
 describe("shipped Rune window in a restricted VM", () => {
+  it("uses configured branding and a balance share without quota or reset columns", async () => {
+    const snapshot = answer("OpenAI");
+    const account = "My gateway";
+    const unit = { kind: "currency" as const, code: "USD" };
+    snapshot.customRowProviders = { "quota-providers.custom.credits.": "vercel" };
+    snapshot.providers.push(
+      providerSnapshot("quota-providers", "Custom providers", [
+        quotaRow("quota-providers.custom.credits.Balance", {
+          account,
+          type: "balance",
+          label: "Balance",
+          text: "$4.93",
+          remaining: { decimal: "4.93", unit },
+          used: { decimal: "0.07", unit },
+        }),
+        quotaRow("quota-providers.custom.credits.Spend", {
+          account,
+          type: "usage",
+          label: "Total spent",
+          text: "$0.07",
+        }),
+      ]),
+    );
+    const h = await loaded(snapshot);
+    for (const width of [480, 288]) {
+      h.strip({ ...props, width: width + 32 });
+      const section = keyed(h.status(), "provider.quota-providers.custom.credits.");
+      expect(JSON.stringify(section)).toContain("quota-vercel");
+      expect(keyed(section, "meter").label).toContain("98.6% of balance plus total spent");
+      const labels = nodes(section).map((n) => n.text);
+      expect(labels).toEqual(
+        expect.arrayContaining([account, "Balance", "$4.93", "98.6%", "Total spent", "$0.07"]),
+      );
+      expect(labels).not.toContain("Resets in");
+      expect(labels).not.toContain("Remaining");
+    }
+    h.dispose();
+  });
+
+  it("gives each custom quota source its own Limits heading and filter", async () => {
+    const snapshot = answer("OpenAI");
+    const name = "Vercel AI Gateway";
+    snapshot.providers.push(
+      providerSnapshot("quota-providers", "Custom providers", [
+        quotaRow("vercel.balance", { account: name, label: "Balance" }),
+        quotaRow("vercel.used", { account: name, label: "Spend" }),
+        quotaRow("team.balance", { account: "Team", label: "Team credit" }),
+      ]),
+    );
+    const h = await loaded(snapshot);
+    const tree = h.status();
+    const vercel = keyed(tree, "provider.custom:" + name);
+    expect(nodes(vercel).filter((node) => node.text === name)).toHaveLength(1);
+    expect(JSON.stringify(vercel)).not.toContain("Team credit");
+    expect(named(keyed(tree, "provider.custom:Team"), "Team")).toBeDefined();
+    expect(JSON.stringify(tree)).not.toContain("Custom providers");
+    keyed(tree, "filter.provider").onChange!({ value: "custom:" + name });
+    expect(keyed(h.status(), "provider.custom:" + name)).toBeDefined();
+    expect(nodes(h.status()).some((node) => node.key === "provider.custom:Team")).toBe(false);
+    h.dispose();
+  });
+
   it("keeps reading ages centered and styles only confirmed plan suffixes separately", async () => {
     const snapshot = answer("OpenAI");
     const provider = snapshot.providers[0];
@@ -34,6 +96,7 @@ describe("shipped Rune window in a restricted VM", () => {
         account: "alex@studio.example (Plus)",
         accountWithoutPlan: "alex@studio.example",
         window: "five_hour",
+        resetsAt: new Date(Date.now() + 3600000).toISOString(),
         percentRemaining: 29,
         label: "5h",
       }),
@@ -825,7 +888,9 @@ describe("native Rune quota layouts", () => {
     );
     const other = keyed(tree, "provider.other");
     expect(other.children![1].fill).toEqual({ hex: "#2e2e2e" });
-    expect(named(other, "—").help).toBe("no reset time");
+    expect(nodes(other).map((n) => n.text)).not.toContain("Resets in");
+    expect(nodes(other).map((n) => n.text)).not.toContain("—");
+    expect(Number(meters(other)[0].w)).toBeGreaterThan(Number(meters(card)[0].w));
     expect(named(other, "12%").color).toEqual({ hex: "#efefef" });
     expect(
       nodes(meters(other)[0]).some((n) => (n.fill as { hex?: string })?.hex === "#C28C63"),

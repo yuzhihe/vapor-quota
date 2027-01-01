@@ -36,6 +36,8 @@ export type GuiDisplay = {
 };
 
 export type LimitRow = RowFacts & {
+  /** Display-only share of balance plus cumulative spend, not a quota window. */
+  balanceShare?: number;
   /** The bar's level; undefined for a row without a percent. */
   level?: Level;
   /** When it resets, for a row with a percent and a reset time. */
@@ -144,6 +146,21 @@ export function limitCards(
         current: isCurrentGroup(snapshot, group),
         rows: group.rows.flatMap((item) => {
           const facts = rowFacts(item, group, place);
+          const { remaining, used } = item.row;
+          if (
+            group.providerId === "quota-providers" &&
+            item.row.type === "balance" &&
+            facts.percent === undefined &&
+            remaining?.unit.kind === "currency" &&
+            used?.unit.kind === "currency" &&
+            remaining.unit.code === used.unit.code
+          ) {
+            const left = Number(remaining.decimal);
+            const spent = Number(used.decimal);
+            const total = left + spent;
+            if (left >= 0 && spent >= 0 && total > 0 && Number.isFinite(total))
+              return { ...facts, balanceShare: (left / total) * 100 };
+          }
           if (
             facts.percent === undefined &&
             item.row.resetCreditExpiries?.length &&

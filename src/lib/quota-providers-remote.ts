@@ -441,7 +441,19 @@ function mapJsonV1Candidate(
       // Remaining and balance values may legitimately be negative (overdrawn).
       const mayBeNegative = metric.valueType === "remaining" || metric.valueType === "balance";
       if (!mayBeNegative && value.value < 0) return fail("metric.value", "must be non-negative");
-      return mapped({ text: formatJsonV1Value(value.value, mapping) });
+      const result = mapped({ text: formatJsonV1Value(value.value, mapping) });
+      // Keep the balance usable even when the optional comparison is missing.
+      // Never publish this share as a quota percentage or trigger low-quota alerts.
+      if (metric.totalSpent && metric.valueType === "balance" && mapping.unit && "row" in result) {
+        const spent = resolveJsonV1Number(row, metric.totalSpent);
+        const code = mapping.unit === "$" ? "USD" : mapping.unit.toUpperCase();
+        if (spent.ok && spent.value >= 0 && value.value >= 0 && CURRENCY_CODES.has(code)) {
+          const unit = { kind: "currency" as const, code };
+          result.row.remaining = { decimal: accountingDecimalFromNumber(value.value), unit };
+          result.row.used = { decimal: accountingDecimalFromNumber(spent.value), unit };
+        }
+      }
+      return result;
     }
     case "status": {
       const value = resolveJsonV1Text(row, metric.value);

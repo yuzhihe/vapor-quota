@@ -517,6 +517,48 @@ describe("openrouter-key-v1", () => {
 });
 
 describe("json-v1", () => {
+  it("keeps balance and total spent in the same response item without inventing a quota", async () => {
+    const definition = jsonSource({
+      mappings: [
+        {
+          name: "Balance",
+          resultType: "balance",
+          unit: "USD",
+          unitPosition: "prefix",
+          metric: {
+            type: "value",
+            valueType: "balance",
+            value: { path: ["balance"] },
+            totalSpent: { path: ["total_used"] },
+          },
+        },
+      ],
+    });
+    const checked = validateQuotaProviders([definition]);
+    expect(checked.issues).toEqual([]);
+    const source = checked.value?.[0];
+    if (source?.mode !== "remote-api") throw new Error("Missing source");
+    const screen = shown(
+      source,
+      await fetchBody(
+        [
+          { balance: "4.93", total_used: "0.07" },
+          { balance: "2.50" },
+          { balance: "-1", total_used: "9" },
+        ],
+        source,
+      ),
+    );
+    expect(screen.problems).toEqual([]);
+    expect(screen.rows[0]).toMatchObject({
+      text: "$4.93",
+      remaining: { decimal: "4.93" },
+      used: { decimal: "0.07" },
+    });
+    expect(screen.rows.every((row) => row.percentRemaining === undefined)).toBe(true);
+    expect(screen.rows.slice(1).every((row) => !row.used)).toBe(true);
+  });
+
   it("shows every row of a definition that passed the checker with the longest label and names", async () => {
     const longest = "😀".repeat(80);
     const checked = validateQuotaProviders([

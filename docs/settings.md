@@ -64,6 +64,25 @@ Opening the session header can send a request to an enabled endpoint.
 Only enable endpoints you trust. For other response shapes, see the
 [provider definitions](../src/lib/quota-providers.ts).
 
+Desktop **Limits** uses the configured `providerId` for the icon and `label`
+for the heading. Use English labels such as `Balance` and `Total spent`.
+For a `json-v1` balance in a currency such as USD, you can add a comparison:
+
+```json
+{
+  "type": "value",
+  "valueType": "balance",
+  "value": { "path": ["balance"] },
+  "totalSpent": { "path": ["total_used"] }
+}
+```
+
+Use `totalSpent` only when the same response item reports cumulative spending
+in the same currency and for the same account. The bar shows **balance ÷
+(balance + total spent)**. It does not estimate a monthly budget or trigger
+quota alerts. Missing spending, negative amounts or a zero total leave the
+balance visible without a bar. Map spending separately to show its dollar value.
+
 ## Missing readings
 
 If the header shows only the Vapor Quota icon, open **Limits**. Check that

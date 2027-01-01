@@ -93,7 +93,9 @@ const headerIcons = {
   xai: "xai",
   xiaomi: "xiaomi",
 };
+const vercelIds = ["vercel", "vercel-token-plan", "vercel-ai-gateway", "vercel-gateway"];
 export function providerIcon(id) {
+  if (vercelIds.includes(id)) return "quota-vercel";
   const key = id === "google" ? "google-gemini-cli" : id === "github-copilot" ? "copilot" : id;
   return Object.hasOwn(headerIcons, key) ? "quota-" + headerIcons[key] : "quota-provider";
 }
@@ -108,8 +110,7 @@ function headerSource(snapshot, selected) {
     (snapshot?.currentModelProviderIds?.length === 1 ? snapshot.currentModelProviderIds[0] : "")
   ).replace(/[\s_]+/g, "-");
   if (brand === "open-design" || brand === "opendesign") return { icon: "quota-open-design" };
-  if (["vercel", "vercel-token-plan", "vercel-ai-gateway", "vercel-gateway"].includes(brand))
-    return { icon: "quota-vercel" };
+  if (vercelIds.includes(brand)) return { icon: providerIcon(brand) };
   const ids = runtime
     ? CATALOG.filter(
         ([id, entry]) =>

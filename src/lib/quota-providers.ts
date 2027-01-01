@@ -221,6 +221,8 @@ export type JsonV1Metric =
       type: "value";
       valueType: "used" | "limit" | "remaining" | "balance" | "spend" | "budget";
       value: JsonV1NumberSource;
+      /** Optional same-currency lifetime spend for a balance share, never a quota limit. */
+      totalSpent?: JsonV1NumberSource;
     }
   | { type: "status"; value: JsonV1TextSource };
 
@@ -938,8 +940,17 @@ function validateJsonV1Metric(
         : undefined;
     }
     case "value": {
-      validateKnownAdapterFields(value, ["type", "valueType", "value"], key, issues);
+      validateKnownAdapterFields(value, ["type", "valueType", "value", "totalSpent"], key, issues);
       const source = validateJsonV1NumberSource(value.value, `${key}.value`, issues);
+      const totalSpent =
+        value.totalSpent === undefined
+          ? undefined
+          : validateJsonV1NumberSource(value.totalSpent, `${key}.totalSpent`, issues);
+      if (totalSpent) {
+        if (value.valueType !== "balance")
+          adapterIssue(issues, `${key}.totalSpent`, "requires a balance value");
+        requireLiteralNumber(totalSpent, `${key}.totalSpent`, issues, "non-negative");
+      }
       const allowed: Record<string, readonly CustomResultType[]> = {
         used: ["quota", "rate_limit", "usage"],
         limit: ["quota", "rate_limit"],
@@ -973,6 +984,7 @@ function validateJsonV1Metric(
               | "spend"
               | "budget",
             value: source,
+            ...(totalSpent ? { totalSpent } : {}),
           }
         : undefined;
     }
@@ -1067,6 +1079,12 @@ function validateJsonV1Mapping(
       ? undefined
       : validateJsonV1TimestampSource(value.observedTime, `${key}.observedTime`, issues);
   const metric = validateJsonV1Metric(value.metric, resultType, `${key}.metric`, issues);
+  if (
+    metric?.type === "value" &&
+    metric.totalSpent &&
+    (!unit || !/^(?:\$|[A-Za-z]{3})$/u.test(unit))
+  )
+    adapterIssue(issues, `${key}.unit`, "totalSpent requires a currency unit");
   if (metric && (metric.type === "percentage" || metric.type === "status") && unit !== undefined) {
     adapterIssue(issues, `${key}.unit`, "units are not allowed for percentage or status metrics");
   }

@@ -516,7 +516,7 @@ export function quotaAgentTools(host: QuotaAgentToolsHost): QuotaAgentTool[] {
         definition: {
           type: "object",
           description:
-            "For add only. See https://github.com/yuzhihe/vapor-quota/blob/main/docs/settings.md#custom-providers. Example: " +
+            "For add only. Use the exact OpenCode providerId and English display labels unless the user specifies otherwise. For a json-v1 currency balance, set metric.totalSpent only for same-account cumulative spending in that currency. See https://github.com/yuzhihe/vapor-quota/blob/main/docs/settings.md#custom-providers. Example: " +
             DEFINITION_EXAMPLE,
         },
       },

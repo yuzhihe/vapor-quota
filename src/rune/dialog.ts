@@ -2,7 +2,6 @@ import type { GuiQuota } from "../client/gui-bridge.js";
 import { rpcErrorMessage } from "../client/quota-client.js";
 import type { UsageReport } from "../core/usage.js";
 import { t } from "../gui/i18n.js";
-import { limitProviders } from "../gui/limits-model.js";
 import {
   usageProviders,
   usageQuery,
@@ -374,9 +373,14 @@ export function createDialog(
   ): RuneNode[] {
     const current = dialog;
     if (current.state === "limits") {
-      const list = screen.snapshot ? limitProviders(screen.snapshot) : [];
-      const pick = list.some(([id]) => id === limitProvider) ? limitProvider : undefined;
-      const nodes = limits(screen, width, i18n, pick, () => settings(true), dark);
+      const { nodes, list, pick } = limits(
+        screen,
+        width,
+        i18n,
+        limitProvider,
+        () => settings(true),
+        dark,
+      );
       if (list.length > 1)
         nodes.unshift(
           ui.row(

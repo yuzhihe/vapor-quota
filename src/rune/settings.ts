@@ -715,7 +715,12 @@ export function renderPage(
               onPress: () => state.toggleProviderDetails(key),
             },
             [
-              ui.icon("quota-provider", { size: 17, color: colors.dim }),
+              ui.icon(
+                providerIcon(
+                  screen.snapshot?.customRowProviders?.[`quota-providers.custom.${id}.`] ?? "",
+                ),
+                { size: 17, color: colors.dim },
+              ),
               ui.text(label, {
                 size: 14,
                 lineHeight: 19.6,
