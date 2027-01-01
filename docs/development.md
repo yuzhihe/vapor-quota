@@ -35,6 +35,13 @@ identifiers in a fixture.
 
 ## Release
 
+Record user-visible changes under `## Unreleased` in [CHANGELOG.md](../CHANGELOG.md)
+in the same commit as the change. Before tagging, compare the entries with
+`git log --oneline <previous-tag>..HEAD`. Move the entries under a new heading
+such as `## 0.2.12` immediately below the empty `## Unreleased` heading.
+Run `node .github/scripts/release-notes.mjs 0.2.12` with the target version
+to preview the notes. Tag CI requires this section and includes it in the draft.
+
 Update `version` in `package.json`, run `pnpm verify` and merge the change
 into `main`. Tag that commit `v<version>` and push the tag. Use a stable
 version higher than the latest release.

@@ -282,6 +282,12 @@ describe("Vapor settings", () => {
       name: "quota-up",
     });
     expect(h.control("options.openai").layout).toBe(true);
+    expect(
+      named(h.control("row.providers.openai.codexCliSource"), "Use Codex CLI credentials"),
+    ).toBeDefined();
+    expect(
+      named(h.control("row.providers.openai.resetCredits"), "Show available resets"),
+    ).toBeDefined();
     h.control("disclose.cursor").onPress!();
     expect(nodes(h.status()).some((n) => n.key === "options.openai")).toBe(false);
     expect(h.writes()).toHaveLength(0);

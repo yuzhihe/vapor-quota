@@ -255,8 +255,8 @@ export const en = {
   "setting.providers.opencode.monthlyLimitUsd": "OpenCode Zen monthly budget",
   "setting.providers.opencode.monthlyLimitUsd.description":
     "Monthly USD. Blank uses Console budget.",
-  "setting.providers.openai.codexCliSource": "OpenAI Codex CLI quota",
-  "setting.providers.openai.resetCredits": "OpenAI rate limit resets",
+  "setting.providers.openai.codexCliSource": "Use Codex CLI credentials",
+  "setting.providers.openai.resetCredits": "Show available resets",
   "setting.providers.openai.resetCredits.description":
     "Show available manual resets. Checks expiration dates when resets remain.",
   "setting.providers.openai.codexCliSource.description":

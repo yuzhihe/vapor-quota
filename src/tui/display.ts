@@ -280,11 +280,11 @@ export const FIELDS: readonly Field[] = [
     note: "blank uses Console budget",
     placeholder: "a dollar amount",
   }),
-  field("providers.openai.codexCliSource", "Codex CLI quota", SHOW.onOff, {
+  field("providers.openai.codexCliSource", "Use Codex CLI credentials", SHOW.onOff, {
     provider: "openai",
     note: "uses Codex CLI login for ChatGPT; multiple OpenAI logins require an account match",
   }),
-  field("providers.openai.resetCredits", "Rate limit resets", SHOW.onOff, {
+  field("providers.openai.resetCredits", "Show available resets", SHOW.onOff, {
     provider: "openai",
     note: "shows manual resets and checks expiration dates when resets remain",
   }),
