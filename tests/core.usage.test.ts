@@ -213,7 +213,7 @@ describe("usage report ranges", () => {
     expect(week.models.every((model) => model.hours === undefined)).toBe(true);
   });
 
-  it("anchors 24 complete hours to the rolling window and includes the exact upper endpoint", async () => {
+  it("buckets a rolling 24h window on local clock hours with partial first and last hours", async () => {
     const now = at(0, 14, 20);
     writeHistory([
       message({ created: at(-1, 14, 19, 59, 999), tokens: { output: 1 } }),
@@ -222,17 +222,78 @@ describe("usage report ranges", () => {
       message({ created: now, tokens: { output: 8 } }),
     ]);
     const report = await usageReport({ range: "24h" }, now);
-    expect(report.hours).toHaveLength(24);
-    expect(report.hours?.[0]).toMatchObject({ date: "2026-03-14", start: "14:20", end: "15:20" });
+    expect(report.hours).toHaveLength(25);
+    expect(report.hours?.[0]).toMatchObject({
+      date: "2026-03-14",
+      start: "14:20",
+      end: "15:00",
+    });
+    expect(report.hours?.[1]).toMatchObject({
+      date: "2026-03-14",
+      start: "15:00",
+      end: "16:00",
+    });
     expect(report.hours?.at(-1)).toMatchObject({
       date: "2026-03-15",
-      start: "13:20",
+      start: "14:00",
       end: "14:20",
     });
     expect(report.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
       [0, 2],
       [1, 4],
-      [23, 8],
+      [24, 8],
+    ]);
+    // Moving a message into a clock-hour bucket never changes totals or cost.
+    const hourTotals = report.models[0].hours ?? [];
+    expect(hourTotals.reduce((total, hour) => total + hour.tokens, 0)).toBe(
+      report.totals.tokens.processed,
+    );
+    expect(hourTotals.reduce((total, hour) => total + hour.costUsd, 0)).toBeCloseTo(
+      report.totals.costUsd,
+    );
+  });
+
+  it("keeps 24 buckets when 24h ends exactly on a local hour", async () => {
+    const now = at(0, 14);
+    writeHistory([
+      message({ created: at(-1, 14), tokens: { output: 1 } }),
+      message({ created: at(-1, 15), tokens: { output: 2 } }),
+      message({ created: now, tokens: { output: 4 } }),
+    ]);
+    const report = await usageReport({ range: "24h" }, now);
+    expect(report.hours).toHaveLength(24);
+    expect(report.hours?.[0]).toMatchObject({
+      date: "2026-03-14",
+      start: "14:00",
+      end: "15:00",
+    });
+    expect(report.hours?.at(-1)).toMatchObject({
+      date: "2026-03-15",
+      start: "13:00",
+      end: "14:00",
+    });
+    expect(report.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
+      [0, 1],
+      [1, 2],
+      [23, 4],
+    ]);
+  });
+
+  it("uses the same local clock-hour buckets for Today when now is on the hour", async () => {
+    const now = at(0, 3);
+    writeHistory([
+      message({ created: at(0, 0), tokens: { output: 1 } }),
+      message({ created: at(0, 2, 30), tokens: { output: 2 } }),
+    ]);
+    const report = await usageReport({ range: "today" }, now);
+    expect(report.hours?.map((hour) => [hour.start, hour.end])).toEqual([
+      ["00:00", "01:00"],
+      ["01:00", "02:00"],
+      ["02:00", "03:00"],
+    ]);
+    expect(report.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
+      [0, 1],
+      [2, 2],
     ]);
   });
 
@@ -503,6 +564,75 @@ describe("usage report ranges", () => {
       ]);
     });
 
+    it("splits a non-aligned 24h window across the skipped hour into 25 local-hour buckets", async () => {
+      const now = new Date(2026, 2, 8, 12, 20).getTime();
+      writeHistory([
+        message({ created: new Date(2026, 2, 7, 11, 20).getTime(), tokens: { output: 1 } }),
+        message({ created: new Date(2026, 2, 8, 3, 30).getTime(), tokens: { output: 2 } }),
+        message({ created: now, tokens: { output: 4 } }),
+      ]);
+      const report = await usageReport({ range: "24h" }, now);
+      expect(report.hours).toHaveLength(25);
+      expect(report.hours?.[0]).toMatchObject({
+        date: "2026-03-07",
+        start: "11:20 UTC-05:00",
+        end: "12:00 UTC-05:00",
+      });
+      expect(report.hours?.[14]).toMatchObject({
+        start: "01:00 UTC-05:00",
+        end: "03:00 UTC-04:00",
+      });
+      expect(report.hours?.at(-1)).toMatchObject({
+        date: "2026-03-08",
+        start: "12:00 UTC-04:00",
+        end: "12:20 UTC-04:00",
+      });
+      expect(report.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
+        [0, 1],
+        [15, 2],
+        [24, 4],
+      ]);
+      expect(report.hours?.some((hour) => hour.start.startsWith("02:00"))).toBe(false);
+    });
+
+    it("keeps the rolling 24h window and splits a non-aligned one on the repeated night", async () => {
+      const now = new Date(2026, 10, 1, 12, 20).getTime();
+      const firstHalfPastOne = new Date(2026, 10, 1, 1, 30).getTime();
+      writeHistory([
+        message({ created: new Date(2026, 9, 31, 13, 19).getTime(), tokens: { output: 1 } }),
+        message({ created: new Date(2026, 9, 31, 13, 20).getTime(), tokens: { output: 2 } }),
+        message({ created: firstHalfPastOne, tokens: { output: 4 } }),
+        message({ created: firstHalfPastOne + HOUR_MS, tokens: { output: 8 } }),
+        message({ created: now, tokens: { output: 16 } }),
+      ]);
+      const report = await usageReport({ range: "24h" }, now);
+      expect(report).toMatchObject({ sinceMs: now - 24 * HOUR_MS, untilMs: now });
+      expect(report.hours).toHaveLength(25);
+      expect(report.hours?.[0]).toMatchObject({
+        date: "2026-10-31",
+        start: "13:20 UTC-04:00",
+        end: "14:00 UTC-04:00",
+      });
+      expect(report.hours?.at(-1)).toMatchObject({
+        date: "2026-11-01",
+        start: "12:00 UTC-05:00",
+        end: "12:20 UTC-05:00",
+      });
+      expect(report.hours?.slice(12, 14).map((hour) => [hour.start, hour.end])).toEqual([
+        ["01:00 UTC-04:00", "01:00 UTC-05:00"],
+        ["01:00 UTC-05:00", "02:00 UTC-05:00"],
+      ]);
+      const starts = report.hours?.map((hour) => hour.startMs) ?? [];
+      expect(starts).toEqual([...new Set(starts)]);
+      expect(report.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
+        [0, 2],
+        [12, 4],
+        [13, 8],
+        [24, 16],
+      ]);
+      expect(report.totals.tokens.processed).toBe(2 + 4 + 8 + 16);
+    });
+
     it("gives 7d seven calendar days across the short day", async () => {
       const report = await usageReport({ range: "7d" }, new Date(2026, 2, 10, 12).getTime());
 
@@ -516,6 +646,118 @@ describe("usage report ranges", () => {
         "2026-03-10",
       ]);
       expect(report.sinceMs).toBe(new Date(2026, 2, 4).getTime());
+    });
+  });
+
+  describe("in a half-hour time zone (Asia/Kolkata)", () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    beforeEach(() => {
+      vi.stubEnv("TZ", "Asia/Kolkata");
+    });
+    afterEach(() => {
+      vi.stubEnv("TZ", LOCAL_TIME_ZONE);
+    });
+
+    it("splits a non-aligned 24h window on the zone's own local hours", async () => {
+      const now = new Date(2026, 2, 15, 14, 20).getTime();
+      writeHistory([
+        message({ created: new Date(2026, 2, 14, 14, 20).getTime(), tokens: { output: 2 } }),
+        message({ created: new Date(2026, 2, 15, 14, 20).getTime(), tokens: { output: 8 } }),
+      ]);
+      const report = await usageReport({ range: "24h" }, now);
+      expect(report.hours).toHaveLength(25);
+      expect(report.hours?.[0]).toMatchObject({
+        date: "2026-03-14",
+        start: "14:20",
+        end: "15:00",
+      });
+      expect(report.hours?.[1]).toMatchObject({ start: "15:00", end: "16:00" });
+      // Local 15:00 is 09:30 UTC, so clock-hour boundaries are not UTC whole hours.
+      expect(report.hours?.[1]?.startMs % HOUR_MS).toBe(30 * 60 * 1000);
+      expect(report.hours?.at(-1)).toMatchObject({
+        date: "2026-03-15",
+        start: "14:00",
+        end: "14:20",
+      });
+      expect(report.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
+        [0, 2],
+        [24, 8],
+      ]);
+      const today = await usageReport({ range: "today" }, now);
+      expect(today.hours).toHaveLength(15);
+      expect(today.hours?.[0]).toMatchObject({ start: "00:00", end: "01:00" });
+      expect(today.hours?.at(-1)).toMatchObject({ start: "14:00", end: "14:20" });
+    });
+
+    it("keeps 24 buckets when 24h ends on the zone's local hour", async () => {
+      const now = new Date(2026, 2, 15, 14, 0).getTime();
+      writeHistory([
+        message({ created: new Date(2026, 2, 14, 14, 0).getTime(), tokens: { output: 1 } }),
+        message({ created: now, tokens: { output: 2 } }),
+      ]);
+      const report = await usageReport({ range: "24h" }, now);
+      expect(report.hours).toHaveLength(24);
+      expect(report.hours?.[0]).toMatchObject({
+        date: "2026-03-14",
+        start: "14:00",
+        end: "15:00",
+      });
+      expect(report.hours?.at(-1)).toMatchObject({
+        date: "2026-03-15",
+        start: "13:00",
+        end: "14:00",
+      });
+      expect(report.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
+        [0, 1],
+        [23, 2],
+      ]);
+    });
+  });
+
+  describe("in a half-hour daylight saving time zone (Australia/Lord_Howe)", () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    beforeEach(() => {
+      vi.stubEnv("TZ", "Australia/Lord_Howe");
+    });
+    afterEach(() => {
+      vi.stubEnv("TZ", LOCAL_TIME_ZONE);
+    });
+
+    it("splits at local whole hours when clocks move by 30 minutes", async () => {
+      // 2026-04-05 falls back 30 minutes at 02:00 to 01:30; 2026-10-04 springs forward the same way.
+      const firstHalfPastOne = new Date(2026, 3, 5, 1, 30).getTime();
+      writeHistory([
+        message({ created: firstHalfPastOne, tokens: { output: 1 } }),
+        message({ created: firstHalfPastOne + 30 * 60 * 1000, tokens: { output: 2 } }),
+        message({ created: new Date(2026, 3, 5, 2, 15).getTime(), tokens: { output: 4 } }),
+      ]);
+      const fallBack = await usageReport(
+        { range: "between", from: "2026-04-05", to: "2026-04-05" },
+        new Date(2026, 3, 6, 12).getTime(),
+      );
+      expect(fallBack.hours).toHaveLength(24);
+      expect(fallBack.hours?.[1]).toMatchObject({
+        start: "01:00 UTC+11:00",
+        end: "02:00 UTC+10:30",
+      });
+      expect(fallBack.hours?.[2]?.startMs).toBe(
+        (fallBack.hours?.[1]?.startMs ?? 0) + 1.5 * HOUR_MS,
+      );
+      expect(fallBack.models[0].hours?.map(({ index, tokens }) => [index, tokens])).toEqual([
+        [1, 3],
+        [2, 4],
+      ]);
+
+      const spring = await usageReport(
+        { range: "between", from: "2026-10-04", to: "2026-10-04" },
+        new Date(2026, 9, 5, 12).getTime(),
+      );
+      expect(spring.hours).toHaveLength(23);
+      expect(spring.hours?.[1]).toMatchObject({
+        start: "01:00 UTC+10:30",
+        end: "03:00 UTC+11:00",
+      });
+      expect(spring.hours?.[2]?.startMs).toBe((spring.hours?.[1]?.startMs ?? 0) + 1.5 * HOUR_MS);
     });
   });
 });

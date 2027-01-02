@@ -327,6 +327,47 @@ describe("server quota RPC", () => {
     expect(all.report.totals.tokens.processed).toBe(1_500);
   });
 
+  it("uses only a verified catalog release for the floating DeepSeek route without caching it in history", async () => {
+    const databasePath = join(folders.root, "floating.db");
+    vi.stubEnv("OPENCODE_DB", databasePath);
+    const now = Date.now();
+    const alias = { providerID: "opencode", modelID: "deepseek-v4.1-flash-free" };
+    writeSessionDatabase(databasePath, {
+      sessions: [{ id: "session-1", created: now - 120_000 }],
+      messages: [
+        {
+          id: "msg_1",
+          sessionID: "session-1",
+          created: now - 60_000,
+          completed: now - 59_000,
+          ...alias,
+          tokens: { input: 1000 },
+        },
+      ],
+    });
+    const { ctx, call } = await setupServer();
+    const list = vi.fn();
+    Object.assign(ctx, { model: { list } });
+    const read = async () =>
+      ((await call("usage", { range: "24h" })) as { report: UsageReport }).report.models[0];
+    const entry = {
+      providerID: alias.providerID,
+      id: alias.modelID,
+      name: "DeepSeek V4.1 Flash 1214 Free",
+    };
+    list.mockResolvedValueOnce({ data: [entry] });
+    const row = await read();
+    expect(row).toMatchObject({
+      ...alias,
+      catalogModelID: "deepseek-v4.1-flash-1214",
+      tokens: 1000,
+    });
+    list.mockResolvedValueOnce({ data: [{ ...entry, name: "DeepSeek V4.1 Flash Free" }] });
+    expect(await read()).not.toHaveProperty("catalogModelID");
+    list.mockRejectedValueOnce(new Error("unavailable"));
+    expect(await read()).not.toHaveProperty("catalogModelID");
+  });
+
   it("names the usage report's providers as OpenCode does, and keeps their ids when its list fails or hangs", async () => {
     vi.setSystemTime(new Date(2026, 9, 10, 12));
     const databaseDir = await mkdtemp(join(tmpdir(), "opencode-quota-usage-names-"));

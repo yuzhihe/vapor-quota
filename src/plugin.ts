@@ -319,7 +319,27 @@ export function createQuotaServerPlugin(
         usage: (input) =>
           logRpcFailure("usage", async () => {
             const { range, sessionID, subagents, from, to } = input;
-            return { report: await loadUsageReport({ range, sessionID, subagents, from, to }) };
+            const report = await loadUsageReport({ range, sessionID, subagents, from, to });
+            // Only consult the local catalog for a floating route that occurs in this report.
+            // Never send the catalog, raw config or an unrelated model to the client.
+            const alias = report.models.find(
+              (m) => m.providerID === "opencode" && m.modelID === "deepseek-v4.1-flash-free",
+            );
+            if (!alias || !ctx.model?.list) return { report };
+            const catalog = await withTimeout(
+              ctx.model.list(),
+              PROVIDER_NAMES_TIMEOUT_MS,
+              "model catalog timed out",
+            ).catch(() => undefined);
+            const name = catalog?.data.find(
+              (m) => m.providerID === alias.providerID && m.id === alias.modelID,
+            )?.name;
+            const release = name?.match(/^DeepSeek[ -]V4\.1[ -]Flash[ -](\d{4})[ -]Free$/iu)?.[1];
+            if (!release) return { report };
+            const models = report.models.map((m) =>
+              m === alias ? { ...m, catalogModelID: `deepseek-v4.1-flash-${release}` } : m,
+            );
+            return { report: { ...report, models } };
           }),
         downloadPrices: () => logRpcFailure("downloadPrices", downloadPrices),
         testProvider: async ({ id, fingerprint }) => {

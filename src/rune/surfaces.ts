@@ -198,8 +198,9 @@ export function addSurfaces(
           outline: colors.edge,
           outlineWidth: 1,
           shadow: "floating",
-          enter: view.reducedMotion ? undefined : "fade spring:0.165",
-          exit: view.reducedMotion ? undefined : "fade spring:0.105",
+          // Keep this key stable: only mounting the header panel should move it.
+          enter: view.reducedMotion ? "none" : "fade slide-down spring:0.225:0",
+          exit: view.reducedMotion ? "none" : "fade slide-up spring:0.135:0",
         },
         [content],
       );

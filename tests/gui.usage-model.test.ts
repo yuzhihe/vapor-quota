@@ -24,23 +24,24 @@ describe("Usage table", () => {
   for (const mode of ["tokens", "cost"] as const) {
     it(`orders models and contributors by ${mode} but keeps the four token categories in place`, () => {
       const expected =
-        mode === "tokens"
-          ? ["p2\nshared", "p1\nshared", "p1\nsolo"]
-          : ["p1\nsolo", "p1\nshared", "p2\nshared"];
+        mode === "tokens" ? ["model:shared", "p1\nsolo"] : ["p1\nsolo", "model:shared"];
       const rows = detailRows(report, mode, undefined, "model").rows;
       expect(rows.map((r) => r.key)).toEqual(expected);
-      expect(rows.find((r) => r.key === "p1\nshared")?.name).toBe("p1/shared");
+      expect(rows.find((r) => r.key === "model:shared")?.name).toBe("shared");
       const groups = detailRows(report, mode, undefined, "provider").rows;
       expect(groups.map((r) => r.key)).toEqual(mode === "tokens" ? ["p2", "p1"] : ["p1", "p2"]);
       expect(groups.find((r) => r.key === "p1")?.children.map((r) => r.key)).toEqual(
-        expected.filter((k) => k.startsWith("p1")),
+        mode === "tokens" ? ["p1\nshared", "p1\nsolo"] : ["p1\nsolo", "p1\nshared"],
       );
+      const p1Children = groups.find((r) => r.key === "p1")?.children ?? [];
+      expect(p1Children.map((r) => r.name).sort()).toEqual(["shared", "solo"]);
+      expect(p1Children.every((r) => !r.name.startsWith("p1/"))).toBe(true);
       const parts = detailRows(report, mode, undefined, "type").rows;
       expect(parts.map((r) => r.key)).toEqual(types);
-      expect(parts.map((r) => r.children.length)).toEqual([2, 1, 1, 3]);
+      expect(parts.map((r) => r.children.length)).toEqual([1, 1, 1, 2]);
       expect(parts[1].cacheHit).toBeCloseTo(0.15);
       expect(parts[3].children.map((r) => r.key)).toEqual(
-        mode === "tokens" ? ["p2\nshared", "p1\nsolo", "p1\nshared"] : expected,
+        mode === "tokens" ? ["model:shared", "p1\nsolo"] : ["p1\nsolo", "model:shared"],
       );
     });
   }
@@ -125,6 +126,262 @@ describe("Usage table", () => {
     expect(all.endDates?.[0]).toBe("2026-10-31");
     expect(all.endDates?.at(-1)).toBe(history.at(-1)?.date);
     expect(all.series[1].values[0]).toBe(4000);
+  });
+});
+
+describe("Usage model aliases", () => {
+  function aliasReport() {
+    const vercel = model(
+      "vercel",
+      "deepseek/deepseek-v4.1-flash-1214",
+      2,
+      byType(100, 200, 0, 50),
+      [],
+    );
+    vercel.costByType = byType(0.5, 0.25, 0, 1.25);
+    const vercelFree = model(
+      "vercel-free",
+      "deepseek/deepseek-v4.1-flash-1214",
+      1,
+      byType(50, 50, 0, 0),
+      [],
+    );
+    vercelFree.costByType = byType(0.5, 0.5, 0, 0);
+    const opencode = model(
+      "opencode",
+      "deepseek-v4.1-flash-free",
+      0,
+      byType(20, 0, 0, 10),
+      [],
+      false,
+    );
+    const autodl = model("autodl", "DeepSeek-V4.1-Flash-1214", 4, byType(100, 100, 0, 100), []);
+    autodl.costByType = byType(1, 1, 0, 2);
+    autodl.unpricedTokens = 10;
+    autodl.unpricedByType = byType(10, 0, 0, 0);
+    return {
+      ...REPORT,
+      models: [
+        vercel,
+        vercelFree,
+        { ...opencode, catalogModelID: "deepseek-v4.1-flash-1214" },
+        autodl,
+      ],
+      providerNames: {
+        ...REPORT.providerNames,
+        vercel: "Vercel",
+        "vercel-free": "Vercel Free",
+        opencode: "OpenCode",
+        autodl: "AutoDL",
+      },
+    };
+  }
+
+  it("merges confirmed provider aliases in Model and Token type rows, summing source values", () => {
+    const report = aliasReport();
+    const modelRows = detailRows(report, "cost", undefined, "model").rows;
+    expect(modelRows).toHaveLength(1);
+    expect(modelRows[0]).toMatchObject({
+      key: "model:deepseek-v4.1-flash-1214",
+      name: "DeepSeek V4.1 Flash 1214",
+      tokens: 780,
+      costUsd: 7,
+      unpricedTokens: 40,
+    });
+    expect(
+      modelRows[0].children.map((r) => [r.name, r.tokens, r.costUsd, r.unpricedTokens]),
+    ).toEqual([
+      ["input", 270, 2, 30],
+      ["cacheRead", 350, 1.75, 0],
+      ["cacheWrite", 0, 0, 0],
+      ["output", 160, 3.25, 10],
+    ]);
+    // Cache ratio is weighted over all sources' input tokens, including unpriced sources.
+    expect(modelRows[0].children[1].cacheHit).toBeCloseTo(350 / 620);
+
+    const typeRows = detailRows(report, "cost", undefined, "type").rows;
+    expect(typeRows.map((r) => r.children.length)).toEqual([1, 1, 0, 1]);
+    expect(typeRows[0].children[0]).toMatchObject({
+      key: "model:deepseek-v4.1-flash-1214",
+      name: "DeepSeek V4.1 Flash 1214",
+      tokens: 270,
+      costUsd: 2,
+      unpricedTokens: 30,
+    });
+    expect(typeRows[1].children[0]).toMatchObject({
+      tokens: 350,
+      costUsd: 1.75,
+      unpricedTokens: 0,
+    });
+    expect(typeRows[3].children[0]).toMatchObject({
+      tokens: 160,
+      costUsd: 3.25,
+      unpricedTokens: 10,
+    });
+    expect(typeRows[1].cacheHit).toBeCloseTo(350 / 620);
+  });
+
+  it("keeps Provider rows and source values separate without repeating the provider prefix", () => {
+    const report = aliasReport();
+    const rows = detailRows(report, "cost", undefined, "provider").rows;
+    expect(rows.map((r) => r.key)).toEqual(["autodl", "vercel", "vercel-free", "opencode"]);
+    const autodl = rows.find((row) => row.key === "autodl")!;
+    expect(autodl).toMatchObject({ name: "AutoDL", tokens: 300, costUsd: 4, unpricedTokens: 10 });
+    expect(autodl.children).toHaveLength(1);
+    expect(autodl.children[0]).toMatchObject({
+      key: "autodl\nDeepSeek-V4.1-Flash-1214",
+      name: "DeepSeek-V4.1-Flash-1214",
+      tokens: 300,
+      costUsd: 4,
+      unpricedTokens: 10,
+    });
+    const opencode = rows.find((row) => row.key === "opencode")!;
+    expect(opencode.children[0]).toMatchObject({
+      name: "deepseek-v4.1-flash-free",
+      tokens: 30,
+      costUsd: 0,
+      unpricedTokens: 30,
+    });
+    for (const row of rows) {
+      expect(row.children[0].name.startsWith(`${row.key}/`)).toBe(false);
+    }
+    const vercel = rows.find((row) => row.key === "vercel")!;
+    expect(vercel).toMatchObject({ name: "Vercel", tokens: 350, costUsd: 2 });
+    expect(vercel.children[0].name).toBe("deepseek/deepseek-v4.1-flash-1214");
+    const vercelFree = rows.find((row) => row.key === "vercel-free")!;
+    expect(vercelFree).toMatchObject({ name: "Vercel Free", tokens: 100, costUsd: 1 });
+  });
+
+  it("preserves single-model and provider-filter behavior after alias merging", () => {
+    const report = aliasReport();
+    const all = detailRows(report, "cost", undefined, "model");
+    expect(all).toMatchObject({
+      by: "model",
+      single: false,
+      groups: ["model", "provider", "type"],
+    });
+    expect(all.rows).toHaveLength(1);
+    const picked = detailRows(report, "cost", "vercel", "provider");
+    expect(picked).toMatchObject({ by: "model", single: true, groups: ["model"] });
+    expect(picked.rows).toHaveLength(1);
+    expect(picked.rows[0]).toMatchObject({
+      key: "vercel\ndeepseek/deepseek-v4.1-flash-1214",
+      name: "DeepSeek V4.1 Flash 1214",
+      tokens: 350,
+      costUsd: 2,
+    });
+    const free = detailRows(report, "tokens", "opencode", "type");
+    expect(free).toMatchObject({ by: "model", single: true, groups: ["model"] });
+    expect(free.rows[0]).toMatchObject({
+      key: "opencode\ndeepseek-v4.1-flash-free",
+      name: "DeepSeek V4.1 Flash 1214",
+      tokens: 30,
+      costUsd: 0,
+      unpricedTokens: 30,
+    });
+  });
+
+  it("does not merge different versions, fast/max/dated variants or unknown custom namespaces", () => {
+    const report = {
+      ...REPORT,
+      models: [
+        model("p1", "deepseek-v4.1-flash-1214", 1, byType(10, 0, 0, 0), []),
+        model("p2", "DeepSeek-V4.1-Flash-1214", 1, byType(10, 0, 0, 0), []),
+        model("p3", "deepseek/deepseek-v4.1-flash-1214", 1, byType(10, 0, 0, 0), []),
+        model("p4", "deepseek/deepseek-v4.1-flash-fast", 1, byType(10, 0, 0, 0), []),
+        model("p5", "deepseek-v4.1-flash-max", 1, byType(10, 0, 0, 0), []),
+        model("p6", "deepseek-v4.1-flash-1214-20261214", 1, byType(10, 0, 0, 0), []),
+        model("p7", "deepseek-v4.1-flash-1215", 1, byType(10, 0, 0, 0), []),
+        model("p8", "myorg/custom-model", 1, byType(10, 0, 0, 0), []),
+        model("p9", "custom-model", 1, byType(10, 0, 0, 0), []),
+        model("p10", "myorg/custom-model", 1, byType(10, 0, 0, 0), []),
+      ],
+    };
+    const rows = detailRows(report, "tokens", undefined, "model").rows;
+    const names = rows.map((row) => row.name);
+    expect(names.filter((name) => name === "DeepSeek V4.1 Flash 1214")).toHaveLength(1);
+    expect(rows.find((row) => row.name === "DeepSeek V4.1 Flash 1214")?.tokens).toBe(30);
+    for (const variant of [
+      "deepseek/deepseek-v4.1-flash-fast",
+      "deepseek-v4.1-flash-max",
+      "deepseek-v4.1-flash-1214-20261214",
+      "DeepSeek V4.1 Flash 1215",
+    ]) {
+      expect(names).toContain(variant);
+    }
+    expect(names.filter((name) => name === "myorg/custom-model")).toHaveLength(1);
+    expect(rows.find((row) => row.name === "myorg/custom-model")?.tokens).toBe(20);
+    expect(names).toContain("custom-model");
+    expect(rows.find((row) => row.name === "custom-model")?.tokens).toBe(10);
+  });
+
+  it("keeps same-provider alias collisions separate and limits the free alias mapping", () => {
+    const report = {
+      ...REPORT,
+      models: [
+        {
+          ...model("opencode", "deepseek-v4.1-flash-free", 1, byType(10, 0, 0, 0), []),
+          catalogModelID: "deepseek-v4.1-flash-1214",
+        },
+        model("opencode", "deepseek-v4.1-flash-1214", 2, byType(20, 0, 0, 0), []),
+        model("other", "deepseek-v4.1-flash-free", 3, byType(30, 0, 0, 0), []),
+        model("gateway", "deepseek/deepseek-v4.1-flash-1214", 4, byType(40, 0, 0, 0), []),
+      ],
+    };
+    const rows = detailRows(report, "cost", undefined, "model").rows;
+    expect(rows.map((row) => [row.key, row.name, row.tokens])).toEqual([
+      [
+        "gateway\ndeepseek/deepseek-v4.1-flash-1214",
+        "gateway/deepseek/deepseek-v4.1-flash-1214",
+        40,
+      ],
+      ["other\ndeepseek-v4.1-flash-free", "deepseek-v4.1-flash-free", 30],
+      ["opencode\ndeepseek-v4.1-flash-1214", "opencode/deepseek-v4.1-flash-1214", 20],
+      ["opencode\ndeepseek-v4.1-flash-free", "opencode/deepseek-v4.1-flash-free", 10],
+    ]);
+  });
+
+  it("does not guess a release for floating aliases or collapse unrelated custom names", () => {
+    const models = [
+      "openai/private",
+      "anthropic/private",
+      "Private",
+      "private",
+      "deepseek-v4.1-flash-free",
+      "deepseek-v4.1-flash-1214",
+    ].map((id, i) => model(i === 4 ? "opencode" : `p${i}`, id, 1, byType(10, 0, 0, 0), []));
+    expect(detailRows({ ...REPORT, models }, "tokens", undefined, "model").rows).toHaveLength(6);
+    models[4].catalogModelID = "deepseek-v4.1-flash-1215";
+    expect(detailRows({ ...REPORT, models }, "tokens", undefined, "model").rows).toHaveLength(6);
+  });
+
+  it("sorts merged groups by their summed values in both modes", () => {
+    const report = {
+      ...REPORT,
+      models: [
+        model("p1", "deepseek/deepseek-v4.1-flash-1214", 3, byType(100, 0, 0, 0), []),
+        model("p2", "deepseek/deepseek-v4.1-flash-1214", 4, byType(100, 0, 0, 0), []),
+        model("p3", "solo-model", 6, byType(50, 0, 0, 0), []),
+      ],
+    };
+    expect(detailRows(report, "cost", undefined, "model").rows.map((row) => row.name)).toEqual([
+      "DeepSeek V4.1 Flash 1214",
+      "solo-model",
+    ]);
+    expect(detailRows(report, "tokens", undefined, "model").rows.map((row) => row.name)).toEqual([
+      "DeepSeek V4.1 Flash 1214",
+      "solo-model",
+    ]);
+    report.models[2].tokensByType = byType(300, 0, 0, 0);
+    report.models[2].tokens = 300;
+    expect(detailRows(report, "tokens", undefined, "model").rows.map((row) => row.name)).toEqual([
+      "solo-model",
+      "DeepSeek V4.1 Flash 1214",
+    ]);
+    expect(detailRows(report, "cost", undefined, "model").rows.map((row) => row.name)).toEqual([
+      "DeepSeek V4.1 Flash 1214",
+      "solo-model",
+    ]);
   });
 });
 

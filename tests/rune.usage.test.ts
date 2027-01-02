@@ -475,49 +475,55 @@ describe("Rune usage dialog", () => {
     const report = structuredClone(REPORT);
     report.range = "24h";
     const start = new Date(2026, 9, 26, 12, 20).getTime();
-    const clock = (i: number) => String((12 + i) % 24).padStart(2, "0") + ":20";
-    report.hours = Array.from({ length: 24 }, (_, i) => ({
-      startMs: start + i * 3_600_000,
+    const clock = (i: number) => String((12 + i) % 24).padStart(2, "0") + ":00";
+    report.hours = Array.from({ length: 25 }, (_, i) => ({
+      startMs: start + i * 3_600_000 - (i ? 20 * 60_000 : 0),
       date: i < 12 ? "2026-10-26" : "2026-10-27",
-      start: clock(i),
-      end: clock(i + 1),
+      start: i ? clock(i) : "12:20",
+      end: i === 24 ? "12:20" : clock(i + 1),
     }));
     for (const model of report.models) {
       const { costUsd, tokens, unpricedTokens } = model;
-      model.hours = [{ index: model.priced ? 23 : 0, costUsd, tokens, unpricedTokens }];
+      model.hours = [{ index: model.priced ? 24 : 0, costUsd, tokens, unpricedTokens }];
     }
     const h = await loaded(report);
     expect(keyed(h.status(), "trend").label).toBe("Hourly cost");
     const [bars, ticks] = keyed(h.status(), "plot.inner").children!;
-    expect(bars.children).toHaveLength(24);
-    expect(bars.w).toBe(432);
-    expect(bars.children![23].children![0].w).toBe(10);
+    expect(bars.children).toHaveLength(25);
+    expect(bars.w).toBe(450);
+    expect(bars.children![24].children![0].w).toBe(10);
     expect(keyed(h.status(), "time.pointer")).toBeDefined();
     expect(ticks.w).toBe(bars.w);
-    expect(ticks.children?.map((tick) => text(tick).trim())).toEqual([
-      "12:20",
-      "15:20",
-      "18:20",
-      "21:20",
-      "00:20",
-      "03:20",
-      "06:20",
-      "09:20",
-      "12:20",
-    ]);
+    function checkAxis() {
+      const inner = keyed(h.status(), "plot.inner");
+      const visible = inner.children![1].children!;
+      expect(visible.length).toBeGreaterThanOrEqual(3);
+      const left = -(inner.pin?.left ?? 0);
+      const right = left + Number(keyed(h.status(), "plot").w);
+      for (const [index, tick] of visible.entries()) {
+        expect(text(tick).trim()).toMatch(/^(00|04|08|12|16|20):00$/u);
+        expect(tick.pin!.left).toBeGreaterThanOrEqual(left);
+        expect(tick.pin!.left + Number(tick.w)).toBeLessThanOrEqual(right);
+        if (index) expect(tick.pin!.left - visible[index - 1].pin!.left).toBe(72);
+      }
+    }
+    checkAxis();
+    expect(text(ticks)).toContain("12:00");
+    expect(bars.children![0].help).toContain("Oct 26 12:20–13:00");
     expect(bars.children![0].help).toMatch(/OpenAI —.*Total —/u);
     expect(bars.children![1].children).toHaveLength(0);
     expect(bars.children![1].help).toContain("Total $0.00");
-    expect(bars.children![23].help).toMatch(/Oct 27 11:20–12:20.*Total \$8\.00/u);
-    expect(bars.children![23].onPress).toBeUndefined();
+    expect(bars.children![24].help).toMatch(/Oct 27 12:00–12:20.*Total \$8\.00/u);
+    expect(bars.children![24].onPress).toBeUndefined();
     keyed(h.status(), "view.tokens").onPress!();
     expect(keyed(h.status(), "trend").label).toBe("Hourly tokens");
-    const latest = "hour." + report.hours[23].startMs;
+    const latest = "hour." + report.hours[24].startMs;
     expect(keyed(h.status(), latest).help).toContain("Total 4.0K");
     keyed(h.status(), "filter.provider").onChange!({ value: "openai" });
     expect(keyed(h.status(), latest).help).toContain("Total 3.0K");
     h.strip({ ...props, width: 360 });
     expect(keyed(h.status(), "report").kind).toBe("col");
+    checkAxis();
     const plot = () => keyed(h.status(), "plot");
     expect(nodes(plot()).some((n) => n.key === "later")).toBe(false);
     const wheel = () => keyed(plot(), "time.scroll");
@@ -529,6 +535,7 @@ describe("Rune usage dialog", () => {
     expect(keyed(plot(), latest)).toBeDefined();
     wheel().onScroll!({ dx: -8, dy: 0, precise: true });
     expect(left()).toBe(initial + 11);
+    checkAxis();
     expect(keyed(plot(), "fade.right")).toBeDefined();
     wheel().onScroll!({ dx: 0, dy: 1, shift: true });
     expect(keyed(plot(), latest)).toBeDefined();
@@ -548,6 +555,7 @@ describe("Rune usage dialog", () => {
     expect(keyed(plot(), latest)).toBeDefined();
     plot().onKey!({ keyName: "Home" });
     expect(Math.abs(left())).toBe(0);
+    checkAxis();
     expect(nodes(plot()).some((n) => n.key === "fade.left")).toBe(false);
     expect(keyed(plot(), "hour." + start)).toBeDefined();
     const pointer = () => keyed(plot(), "time.pointer");
@@ -573,6 +581,31 @@ describe("Rune usage dialog", () => {
     expect(keyed(h.status(), latest).help).toContain("Total 3.0K");
     h.dispose();
   });
+  it("places whole-hour ticks inside legacy rolling buckets without relabelling the data", async () => {
+    const report = structuredClone(REPORT);
+    report.range = "24h";
+    report.hours = ["09:32", "10:32", "11:32"].map((start, i) => ({
+      startMs: i * 3_600_000,
+      date: "2026-10-27",
+      start,
+      end: `${10 + i}:32`,
+    }));
+    for (const model of report.models)
+      model.hours = [
+        {
+          index: 0,
+          tokens: model.tokens,
+          costUsd: model.costUsd,
+          unpricedTokens: model.unpricedTokens,
+        },
+      ];
+    const h = await loaded(report);
+    const [bars, ticks] = keyed(h.status(), "plot.inner").children!;
+    expect(text(ticks)).toMatch(/10:00.*11:00.*12:00/u);
+    expect(ticks.children![0].pin!.left + 17).toBeCloseTo(((28 / 60) * Number(bars.w)) / 3);
+    expect(bars.children![0].help).toContain("09:32–10:32");
+    h.dispose();
+  });
   it("shows today's first partial hour even before two intervals exist", async () => {
     const report = structuredClone(REPORT);
     report.range = "today";
@@ -585,7 +618,52 @@ describe("Rune usage dialog", () => {
     expect(keyed(h.status(), "hour.0").help).toContain("Oct 27 00:00–00:12");
     expect(keyed(h.status(), "hour.0").help).toContain("Total $8.00 (partial estimate)");
     expect(keyed(h.status(), "hour.0").children![0].w).toBe(23);
+    const axis = keyed(h.status(), "plot.inner").children![1];
+    expect(text(axis).trim()).toBe("00:00");
     expect(text(h.status())).not.toContain("two or more days");
+    h.dispose();
+  });
+  it("combines the same DeepSeek release across routes and keeps provider details available", async () => {
+    const report = structuredClone(REPORT);
+    Object.assign(report.models[0], {
+      providerID: "vercel",
+      modelID: "deepseek/deepseek-v4.1-flash-1214",
+    });
+    Object.assign(report.models[2], {
+      providerID: "opencode",
+      modelID: "deepseek-v4.1-flash-free",
+      catalogModelID: "deepseek-v4.1-flash-1214",
+    });
+    report.providers[0].providerID = "vercel";
+    report.providers[1].tokens = 3_000;
+    report.providers[1].unpricedTokens = 0;
+    report.providers.push({
+      ...report.providers[0],
+      providerID: "opencode",
+      costUsd: 0,
+      unpricedTokens: 1_000,
+    });
+    report.providerNames = { vercel: "Vercel AI Gateway", opencode: "OpenCode", openai: "OpenAI" };
+    const h = await loaded(report, "tokens");
+    const details = () => keyed(h.status(), "details");
+    const modelName = "DeepSeek V4.1 Flash 1214";
+    for (const width of [480, 360]) {
+      h.strip({ ...props, width: width + 32 });
+      expect(nodes(details()).filter((n) => n.text === modelName)).toHaveLength(1);
+      const row = named(details(), "Expand " + modelName);
+      expect(text(row)).toMatch(/2\.0K \$6\.00/u);
+      expect(named(row, "$6.00").help).toContain("partial estimate");
+      row.onPress!();
+      expect(text(keyed(details(), "part.input"))).toContain("600");
+      named(details(), "Collapse " + modelName).onPress!();
+    }
+    keyed(details(), "group").onChange!({ value: "provider" });
+    expect(text(details())).not.toContain(modelName);
+    expect(text(keyed(details(), "breakdown.vercel"))).toContain("1.0K $6.00");
+    expect(text(keyed(details(), "breakdown.opencode"))).toContain("1.0K —");
+    keyed(details(), "group").onChange!({ value: "type" });
+    keyed(details(), "breakdown.input").onPress!();
+    expect(nodes(details()).filter((n) => n.text === modelName)).toHaveLength(1);
     h.dispose();
   });
   it("keeps unpriced usage distinct from zero spend in the total and detail", async () => {

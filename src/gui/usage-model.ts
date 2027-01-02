@@ -14,6 +14,7 @@ import type { UsageByType, UsageModelRow, UsageQuery, UsageReport } from "../cor
 import { parseCalendarDate } from "../lib/calendar-date.js";
 import { type CacheHit, cacheHit } from "../view/format.js";
 import { breakdownModels, usageProviderName } from "../view/usage.js";
+import { modelAliasGroups } from "./model-aliases.js";
 
 export type UsageMode = "cost" | "tokens";
 /** Which sessions count: all of them, the session on screen, or it with its subagents. */
@@ -333,8 +334,6 @@ export function detailRows(
   if (!single && providerID === undefined) groups.push("provider");
   if (!single) groups.push("type");
   const by = groups.includes(preferred) ? preferred : "model";
-  const counts = new Map<string, number>();
-  for (const { modelID } of report.models) counts.set(modelID, (counts.get(modelID) ?? 0) + 1);
   const rank = (row: DetailRow) =>
     mode === "tokens"
       ? row.tokens
@@ -342,12 +341,12 @@ export function detailRows(
         ? -1
         : row.costUsd;
   const order = (a: DetailRow, b: DetailRow) => rank(b) - rank(a) || b.tokens - a.tokens;
+  const aliases = modelAliasGroups(models);
   function line(model: UsageModelRow, type?: keyof UsageByType): DetailRow {
     const tokens = type ? model.tokensByType[type] : model.tokens;
     return {
       key: modelKey(model),
-      name:
-        counts.get(model.modelID) === 1 ? model.modelID : `${model.providerID}/${model.modelID}`,
+      name: model.modelID,
       tokens,
       costUsd: type ? model.costByType[type] : model.costUsd,
       unpricedTokens: !type
@@ -368,20 +367,35 @@ export function detailRows(
       unpricedTokens: parts.reduce((n, p) => n + p.unpricedTokens, 0),
     };
   }
-  function types(source: UsageModelRow[], contributors: boolean) {
+  function types(source: UsageModelRow[], contributorGroups?: typeof aliases): DetailRow[] {
     const totals = sumByType(source.map((m) => m.tokensByType));
     const input = totals.input + totals.cacheRead + totals.cacheWrite;
     return TYPES.map((type) => {
       const parts = source.filter((m) => m.tokensByType[type] > 0).map((m) => line(m, type));
       const row = aggregate(type, type, parts);
       row.type = type;
-      if (!contributors) row.children = [];
+      row.children = contributorGroups
+        ? contributorGroups
+            .map((group) => {
+              const contributing = group.models.filter((model) => model.tokensByType[type] > 0);
+              if (!contributing.length) return undefined;
+              const merged = aggregate(
+                group.key,
+                group.name,
+                contributing.map((model) => line(model, type)),
+              );
+              merged.children = [];
+              return merged;
+            })
+            .filter((child): child is DetailRow => child !== undefined)
+            .sort(order)
+        : [];
       if (type === "cacheRead" && input) row.cacheHit = totals.cacheRead / input;
       return row;
     });
   }
   let rows: DetailRow[];
-  if (by === "type") rows = types(models, true);
+  if (by === "type") rows = types(models, aliases);
   else if (by === "provider") {
     const providers = new Map<string, DetailRow[]>();
     for (const model of models) {
@@ -393,7 +407,17 @@ export function detailRows(
       .map(([id, parts]) => aggregate(id, usageProviderName(id, report.providerNames), parts))
       .sort(order);
   } else {
-    rows = models.map((model) => ({ ...line(model), children: types([model], false) })).sort(order);
+    rows = aliases
+      .map((group) => {
+        const row = aggregate(
+          group.key,
+          group.name,
+          group.models.map((model) => line(model)),
+        );
+        row.children = types(group.models);
+        return row;
+      })
+      .sort(order);
   }
   return { by, single, groups, rows };
 }

@@ -82,6 +82,7 @@ function account(
   panelWidth: number,
   labelWidth: number,
   showReset: boolean,
+  balanceColumns: boolean,
   bars: boolean,
   now: number,
   i18n: RuneServices["I18n"],
@@ -94,7 +95,18 @@ function account(
   const background = card.current ? colors.current : colors.group;
   const heading: RuneNode[] = [];
   const plan = card.name === providerName ? "" : card.name;
-  const identity = card.accountWithoutPlan || card.account || plan;
+  const balanceTitle =
+    balanceColumns &&
+    bars &&
+    !card.account &&
+    !card.accountWithoutPlan &&
+    !plan &&
+    card.rows[0]?.balanceShare !== undefined &&
+    card.rows.filter((row) => row.balanceShare !== undefined).length === 1
+      ? card.rows[0]
+      : undefined;
+  const identity = card.accountWithoutPlan || card.account || plan || balanceTitle?.name;
+  const { timeWidth, valueWidth, gap } = columns(panelWidth);
   const planText =
     card.accountWithoutPlan && card.account
       ? card.account.slice(card.accountWithoutPlan.length).trim()
@@ -198,20 +210,49 @@ function account(
     if (row.balanceShare !== undefined) {
       const share = Math.round(row.balanceShare * 10) / 10;
       const hint = `${row.name}: ${row.value} · ${share}% of balance plus total spent`;
+      const label = row !== balanceTitle;
+      const space = room - timeWidth - valueWidth - 2 * gap;
+      const meterWidth = space - (label ? points(row.name) + gap : 0);
+      // Match the right edges of the quota meter, percentage and countdown.
+      // Monetary values can be much longer than countdowns; let them reflow.
+      const inline = balanceColumns && meterWidth >= 40 && points(row.value) <= timeWidth;
+      const meter = bars
+        ? ui.box({ key: "meter", w: inline ? meterWidth : room, h: 8, help: hint, label: hint }, [
+            quotaMonoBar(row.balanceShare, inline ? meterWidth : room, false, {
+              dim: colors.dim,
+              background,
+            }),
+          ])
+        : undefined;
+      const number = {
+        ...body,
+        size: 14,
+        lineHeight: 19.6,
+        color: colors.ink,
+        weight: "semibold" as const,
+        textAlign: "end" as const,
+      };
       nodes.push(
         ui.col({ key, w: "full", gap: 5, pt: nodes.length ? 6 : 0, help: hint }, [
-          ui.row({ w: "full", align: "center", gap: 6, wrap: true }, [
-            ui.text(row.name, { ...muted, grow: 1, wrap: true }),
-            ui.text(row.value, { ...body, weight: "semibold", color: colors.ink, wrap: true }),
-            ui.text(`${share}%`, muted),
+          ui.row({ w: "full", minH: 24, align: "center", gap, wrap: !inline, justify: "end" }, [
+            ...(label
+              ? [
+                  ui.text(row.name, {
+                    ...muted,
+                    ...(inline && bars ? { w: points(row.name) } : { grow: 1, wrap: true }),
+                  }),
+                ]
+              : []),
+            ...(inline && meter ? [meter] : []),
+            ui.text(`${share}%`, { ...number, w: valueWidth, help: hint }),
+            ui.text(row.value, {
+              ...number,
+              w: inline ? timeWidth : undefined,
+              maxW: room,
+              wrap: !inline,
+            }),
           ]),
-          ...(bars
-            ? [
-                ui.box({ key: "meter", w: room, h: 8, help: hint, label: hint }, [
-                  quotaMonoBar(row.balanceShare, room, false, { dim: colors.dim, background }),
-                ]),
-              ]
-            : []),
+          ...(!inline && meter ? [meter] : []),
         ]),
       );
       continue;
@@ -221,8 +262,12 @@ function account(
         ui.row({ key, w: "full", pt: nodes.length ? 8 : 0, align: "center", gap: 6, wrap: true }, [
           ...(row.id === "openai.reset_credits"
             ? [ui.icon("quota-refresh", { size: 13, color: dim }), ui.text("Manual resets:", muted)]
-            : [ui.text(row.name, muted)]),
-          ui.text(row.value, { ...muted, wrap: true }),
+            : [ui.text(row.name, { ...muted, grow: balanceColumns ? 1 : undefined })]),
+          ui.text(row.value, {
+            ...muted,
+            wrap: true,
+            ...(balanceColumns ? { maxW: room, textAlign: "end" as const } : {}),
+          }),
         ]),
       );
       continue;
@@ -232,7 +277,6 @@ function account(
       display.colors.levelBy === "left" && display.colors.lowBelow === 20
         ? row.percent < (name === "5h" ? 30 : 20)
         : row.level === "low";
-    const { timeWidth, valueWidth, gap } = columns(panelWidth);
     const available = room - labelWidth - valueWidth - 2 * gap - (showReset ? timeWidth + gap : 0);
     const stacked = available < (small ? 35 : 40);
     const width = stacked ? room : available;
@@ -383,6 +427,9 @@ export function limits(
     const accounts = sections.get(id)!;
     const rows = accounts.flatMap((card) => card.rows).filter((row) => row.percent !== undefined);
     const showReset = rows.some((row) => row.resetsAtMs !== undefined);
+    const balanceColumns =
+      !rows.length &&
+      accounts.some((card) => card.rows.some((row) => row.balanceShare !== undefined));
     const labelWidth = Math.min(
       Math.floor(room * 0.32),
       Math.max(
@@ -394,18 +441,29 @@ export function limits(
       ),
     );
     const captions =
-      room >= 210 && rows.length
+      balanceColumns && room >= timeWidth + valueWidth + gap
         ? [
-            ui.text(display.words.percent === "used" ? "Used" : "Remaining", {
+            ui.text("Share", {
               ...muted,
               w: valueWidth,
               textAlign: "end",
+              help: "Balance as a share of balance plus total spent",
             }),
-            ...(showReset
-              ? [ui.text("Resets in", { ...muted, w: timeWidth, textAlign: "end" })]
-              : []),
+            ui.text("Amount", { ...muted, w: timeWidth, textAlign: "end" }),
           ]
-        : [];
+        : room >= 210 && rows.length
+          ? [
+              ui.text(display.words.percent === "used" ? "Used" : "Remaining", {
+                ...muted,
+                w: valueWidth,
+                textAlign: "end",
+              }),
+              ...(showReset
+                ? [ui.text("Resets in", { ...muted, w: timeWidth, textAlign: "end" })]
+                : []),
+            ]
+          : [];
+    const separate = balanceColumns && points(name) + 26 + valueWidth + timeWidth + 2 * gap > room;
     content.push(
       ui.col(
         {
@@ -432,8 +490,9 @@ export function limits(
                 help: name,
               }),
             ]),
-            ...captions,
+            ...(separate ? [] : captions),
           ]),
+          ...(separate ? [ui.row({ w: "full", gap, justify: "end", pr: inset }, captions)] : []),
           ...accounts.map((card) =>
             account(
               card,
@@ -444,6 +503,7 @@ export function limits(
               width,
               labelWidth,
               showReset,
+              balanceColumns,
               settings.layout.bar !== "none",
               now,
               i18n,

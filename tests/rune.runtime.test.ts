@@ -25,7 +25,7 @@ afterEach(() => {
 });
 
 describe("shipped Rune window in a restricted VM", () => {
-  it("uses configured branding and a balance share without quota or reset columns", async () => {
+  it("aligns balance, share and spending with the quota grid under their own captions", async () => {
     const snapshot = answer("OpenAI");
     const account = "My gateway";
     const unit = { kind: "currency" as const, code: "USD" };
@@ -49,7 +49,7 @@ describe("shipped Rune window in a restricted VM", () => {
       ]),
     );
     const h = await loaded(snapshot);
-    for (const width of [480, 288]) {
+    for (const width of [480, 360, 320, 288]) {
       h.strip({ ...props, width: width + 32 });
       const section = keyed(h.status(), "provider.quota-providers.custom.credits.");
       expect(JSON.stringify(section)).toContain("quota-vercel");
@@ -60,8 +60,65 @@ describe("shipped Rune window in a restricted VM", () => {
       );
       expect(labels).not.toContain("Resets in");
       expect(labels).not.toContain("Remaining");
+      const cell = (label: string) => nodes(section).find((n) => n.text === label)!;
+      expect(cell("Amount")).toMatchObject({ textAlign: "end", w: cell("$4.93").w });
+      expect(cell("Share")).toMatchObject({ textAlign: "end", w: cell("98.6%").w });
+      expect(cell("$0.07").textAlign).toBe("end");
+      const meter = keyed(section, "meter");
+      const line = nodes(section).find((n) => n.children?.includes(meter))!;
+      expect(line.children?.slice(-2).map((n) => n.text)).toEqual(["98.6%", "$4.93"]);
+      expect(meter.h).toBe(8);
     }
     h.dispose();
+  });
+
+  it("keeps the balance label next to the reading age and handles long amounts or missing spend", async () => {
+    const unit = { kind: "currency" as const, code: "USD" };
+    for (const [amount, missing] of [
+      ["4.63", false],
+      ["4.63", true],
+      ["1234567.89", false],
+    ] as const) {
+      const snapshot = answer("OpenAI");
+      snapshot.customRowProviders = { "quota-providers.custom.credits.": "vercel" };
+      snapshot.providers.push(
+        providerSnapshot(
+          "quota-providers",
+          "Custom providers",
+          [
+            quotaRow("quota-providers.custom.credits.Balance", {
+              account: "Vercel AI Gateway",
+              type: "balance",
+              label: "Balance",
+              text: "$" + amount,
+              remaining: { decimal: amount, unit },
+              used: missing ? undefined : { decimal: "0.37", unit },
+            }),
+            quotaRow("quota-providers.custom.credits.Spend", {
+              account: "Vercel AI Gateway",
+              type: "usage",
+              label: "Total spent",
+              text: "$0.37",
+            }),
+          ],
+          { okAtMs: Date.now() - 120_000 },
+        ),
+      );
+      const h = await loaded(snapshot);
+      h.strip({ ...props, width: 392 });
+      const section = keyed(h.status(), "provider.quota-providers.custom.credits.");
+      expect(nodes(section).filter((n) => n.text === "Balance")).toHaveLength(1);
+      expect(keyed(section, "age").text).toBe("2m ago");
+      expect(named(section, "$" + amount)).toBeDefined();
+      if (missing) {
+        expect(nodes(section).some((n) => n.text === "Share")).toBe(false);
+        expect(nodes(section).some((n) => n.key === "meter")).toBe(false);
+      } else {
+        expect(named(keyed(section, "identity"), "Balance")).toBeDefined();
+        expect(keyed(section, "meter").w).toBe(amount.length > 6 ? 318 : 175);
+      }
+      h.dispose();
+    }
   });
 
   it("gives each custom quota source its own Limits heading and filter", async () => {

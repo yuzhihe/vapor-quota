@@ -121,6 +121,8 @@ export type UsageHour = {
 export type UsageModelRow = UsageRow & {
   providerID: string;
   modelID: string;
+  /** Optional identity for grouping a floating alias. Never used for pricing. */
+  catalogModelID?: string;
   /** True when any of its messages had a price (a price can depend on the prompt's size). */
   priced: boolean;
   costByType: UsageByType;
@@ -238,20 +240,78 @@ function hourClock(ms: number, showOffset: boolean): string {
   return `${time} UTC${offset < 0 ? "-" : "+"}${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
 }
 
+/** Local time since the start of the current wall-clock hour, in milliseconds. */
+function localHourOffset(ms: number): number {
+  const date = new Date(ms);
+  return (date.getMinutes() * 60 + date.getSeconds()) * 1000 + date.getMilliseconds();
+}
+
+/** The first local whole-hour boundary strictly after `ms`. */
+function nextLocalHourBoundary(ms: number): number {
+  let candidate = ms + 1;
+  // Time changes can move the candidate off the wall clock hour. Keep advancing to the next
+  // local whole hour: this covers half-hour zones and DST shifts that are not whole hours.
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const intoHour = localHourOffset(candidate);
+    if (intoHour === 0) return candidate;
+    candidate += HOUR_MS - intoHour;
+  }
+  return candidate;
+}
+
+/** The latest local whole-hour boundary at or before `ms`. */
+function localHourStart(ms: number): number {
+  let candidate = ms;
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const intoHour = localHourOffset(candidate);
+    if (intoHour === 0) {
+      // A backwards clock change can put the estimate below a later boundary; move up to the
+      // latest boundary at or before `ms`.
+      for (
+        let next = nextLocalHourBoundary(candidate);
+        next <= ms;
+        next = nextLocalHourBoundary(candidate)
+      ) {
+        candidate = next;
+      }
+      return candidate;
+    }
+    candidate -= intoHour;
+  }
+  return candidate;
+}
+
 function usageHours(sinceMs: number, untilMs: number): UsageHour[] {
-  // Advance in elapsed hours, not clock hours. A local day can have 23 or 25 hours.
-  const count = Math.max(1, Math.ceil((untilMs - sinceMs) / HOUR_MS));
+  // Buckets split at local wall-clock hours, with the first and last windows showing their
+  // exact partial (or full) range. A 24h window not on an hour spans 25 such buckets.
   const showOffset =
     new Date(sinceMs).getTimezoneOffset() !== new Date(untilMs).getTimezoneOffset();
-  return Array.from({ length: count }, (_, index) => {
-    const startMs = sinceMs + index * HOUR_MS;
-    return {
-      startMs,
-      date: localDate(startMs),
-      start: hourClock(startMs, showOffset),
-      end: hourClock(Math.min(startMs + HOUR_MS, untilMs), showOffset),
-    };
-  });
+  const starts = [sinceMs];
+  for (
+    let boundary = nextLocalHourBoundary(sinceMs);
+    boundary < untilMs;
+    boundary = nextLocalHourBoundary(boundary)
+  ) {
+    starts.push(boundary);
+  }
+  return starts.map((startMs, index) => ({
+    startMs,
+    date: localDate(startMs),
+    start: hourClock(startMs, showOffset),
+    end: hourClock(index + 1 < starts.length ? starts[index + 1] : untilMs, showOffset),
+  }));
+}
+
+/** The hourly bucket holding `ms`, with both window endpoints included in the last and first. */
+function hourIndex(starts: number[], ms: number): number {
+  let low = 0;
+  let high = starts.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if (starts[middle] <= ms) low = middle;
+    else high = middle - 1;
+  }
+  return low;
 }
 
 /** The local midnight that starts `text` ("2026-01-31"). */
@@ -497,7 +557,7 @@ async function buildUsageReport(
   // For unbounded queries we only learn the span while reading messages. Keep
   // absolute hour keys until the history outgrows a day, without a second read.
   let shortHistory = query.range === "session" || query.range === "all";
-  let hourOrigin: number | undefined;
+  const fixedHourStarts = hours?.map((hour) => hour.startMs);
   const sessionsIndex = await readAllSessionsIndex();
   const sessionIDs = await sessionsToRead(query);
 
@@ -599,16 +659,12 @@ async function buildUsageReport(
         for (const row of models.values()) delete row.hours;
       }
       if (shortHistory) {
-        hourOrigin ??= localMidnight(createdMs, 0);
-        const start = hourOrigin + Math.floor((createdMs - hourOrigin) / HOUR_MS) * HOUR_MS;
+        const start = localHourStart(createdMs);
         model.hours ??= new Map();
         addUse(entryFor(model.hours, start, emptyTally), use);
-      } else if (hours) {
+      } else if (fixedHourStarts) {
         // Storage includes both endpoints. An exact match at untilMs belongs to the last bar.
-        const index = Math.min(
-          hours.length - 1,
-          Math.floor((createdMs - hours[0].startMs) / HOUR_MS),
-        );
+        const index = hourIndex(fixedHourStarts, createdMs);
         model.hours ??= new Map();
         addUse(entryFor(model.hours, index, emptyTally), use);
       }
@@ -618,13 +674,19 @@ async function buildUsageReport(
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
-  if (shortHistory && hourOrigin !== undefined) {
-    const start = hourOrigin + Math.floor((firstMs - hourOrigin) / HOUR_MS) * HOUR_MS;
-    const end = start + (Math.floor((lastMs - start) / HOUR_MS) + 1) * HOUR_MS;
+  if (shortHistory && Number.isFinite(firstMs)) {
+    const start = localHourStart(firstMs);
+    const end = nextLocalHourBoundary(lastMs);
     hours = usageHours(start, Math.min(end, Math.max(nowMs, lastMs + 1)));
+    const indices = new Map(hours.map((hour, index) => [hour.startMs, index]));
     for (const model of models.values()) {
       if (!model.hours) continue;
-      model.hours = new Map([...model.hours].map(([ms, tally]) => [(ms - start) / HOUR_MS, tally]));
+      const indexed = new Map<number, Tally>();
+      for (const [startMs, tally] of model.hours) {
+        const index = indices.get(startMs);
+        if (index !== undefined) indexed.set(index, tally);
+      }
+      model.hours = indexed;
     }
   }
   const rowTotal = { costUsd: total.costUsd, tokens: total.tokens };

@@ -10,8 +10,11 @@ The other accounts stay in the panel.
 
 **Usage** answers a different question: where did the tokens go? Pick a provider,
 session or date range, then switch between token counts and estimated API cost.
-Drag the chart sideways to inspect earlier days. Cost estimates use model prices
-and can differ from your bill, especially on a subscription.
+Drag the chart sideways to inspect earlier intervals. **Past 24h** keeps a rolling
+window with local clock-hour boundaries. Hover over a bar for its exact range.
+**Model** combines recognized aliases for the same release. Choose **Provider**
+to compare routes. Costs are estimated separately for each route and can differ
+from your bill, especially on a subscription.
 
 ## Install
 

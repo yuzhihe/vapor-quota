@@ -1,6 +1,6 @@
 {
   "name": "vapor-quota",
-  "version": "0.2.12-local.2",
+  "version": "0.2.12-local.3",
   "private": true,
   "packageManager": "pnpm@11.29.1",
   "description": "Provider quotas, reset times and token usage in OpenCode.",

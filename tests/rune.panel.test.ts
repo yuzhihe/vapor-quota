@@ -29,6 +29,8 @@ for (const theme of ["light", "dark"] as const) {
     });
     expect(h.open).not.toHaveBeenCalled();
     expect(panel()).toMatchObject({ key: "panel.anchor", w: 480, shadow: "floating" });
+    expect(panel().enter).toMatch(/^fade slide-down spring:[\d.]+:0$/u);
+    expect(panel().exit).toMatch(/^fade slide-up spring:[\d.]+:0$/u);
     h.call("refresh").finish(answer("Orchid", 2));
     await settle();
     named(panel(), "Settings").onPress!();
@@ -55,6 +57,8 @@ for (const theme of ["light", "dark"] as const) {
     expect(h.calls.filter((c) => c.method === "refresh")).toHaveLength(1);
     press();
     expect(panel().w).toBe(360);
+    Object.assign(h.view, { reducedMotion: true });
+    expect(panel()).toMatchObject({ enter: "none", exit: "none", key: "panel.anchor" });
     h.dismissPopover();
     expect(h.choices()).toBeNull();
     expect(h.calls.filter((c) => c.method === "refresh")).toHaveLength(2);

@@ -82,6 +82,7 @@ export type Tree = RuneBox & {
   size?: number | string;
   lineHeight?: number;
   noWrap?: boolean;
+  textAlign?: "start" | "center" | "end";
   data?: string;
   group?: string;
   onDrop?(event: RuneDrop): void;

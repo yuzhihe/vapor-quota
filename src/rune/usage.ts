@@ -99,27 +99,35 @@ function estimate(amount: string, tokens: number, unpriced: number) {
   return t("usage.partialEstimate", { amount });
 }
 
-function hourAxis(hours: UsageHour[], step: number, dark: boolean) {
+function hourAxis(hours: UsageHour[], step: number, dark: boolean, scroll: number, plot: number) {
   const width = step * hours.length;
   const colors = panelColors(dark);
-  // Labels mark boundaries, not the centre of a bar. Distribute the remainder
-  // across the track so the last partial hour never crowds its neighbour.
-  const capacity = Math.max(1, Math.floor(width / 50));
-  const intervals =
-    hours.length === 24
-      ? [8, 6, 4, 3, 2, 1].find((count) => count <= capacity)!
-      : Math.max(1, Math.min(Math.floor(hours.length / 3), capacity));
-  const box = 32;
+  // Anchor the cadence to midnight, not to the moving left edge of Past 24h.
+  // Keep a full HH:00 label and breathing room even on the scrollable track.
+  const stride = [1, 2, 3, 4, 6, 8, 12].find((n) => step * n >= 64) ?? 12;
+  const box = 34;
   const labels: RuneNode[] = [];
-  for (let j = 0; j <= intervals; j++) {
-    const index = Math.round((j * hours.length) / intervals);
+  let previous = -Infinity;
+  for (let index = 0; index <= hours.length; index++) {
     const last = index === hours.length;
     const clock = last ? hours[index - 1].end : hours[index].start;
-    const left = last ? width - box : index ? index * step - box / 2 : 0;
-    const midnight = index > 0 && clock.startsWith("00:00");
+    const minutes = Number(clock.slice(3, 5));
+    // A legacy server may still return full hours such as 09:32–10:32.
+    // The 10:00 tick then belongs inside the bar; never round its tooltip.
+    if (minutes && (last || hours[index].end.slice(3, 5) !== clock.slice(3, 5))) continue;
+    const hour = (Number(clock.slice(0, 2)) + (minutes ? 1 : 0)) % 24;
+    if (hour % stride) continue;
+    if (last && clock === hours[index - 1].start) continue;
+    const position = (index + (minutes ? 1 - minutes / 60 : 0)) * step;
+    const left = Math.min(width - box, Math.max(0, position - box / 2));
+    // DST jumps may shorten a gap. Never leave half a timestamp at a clipped edge.
+    if (left - previous < box + 10 || left < scroll - 0.01 || left + box > scroll + plot + 0.01)
+      continue;
+    previous = left;
+    const midnight = position > 0 && hour === 0;
     labels.push(
-      ui.box({ w: box, pin: { left, top: 0 } }, [
-        ui.text(clock.slice(0, 5), {
+      ui.box({ key: `tick.${index}`, w: box, pin: { left, top: 0 } }, [
+        ui.text(`${String(hour).padStart(2, "0")}:00`, {
           size: 11,
           lineHeight: 15.4,
           tabular: true,
@@ -127,7 +135,7 @@ function hourAxis(hours: UsageHour[], step: number, dark: boolean) {
           w: box,
           color: midnight ? colors.ink : colors.dim,
           weight: midnight ? "semibold" : undefined,
-          textAlign: last ? "end" : index ? "center" : "start",
+          textAlign: last ? "end" : position ? "center" : "start",
         }),
       ]),
     );
@@ -261,9 +269,7 @@ function trend(chart: ChartData, width: number, props: ReportProps, other: Chart
     const hour = hours?.[index];
     const period = chart.endDates && periodLabel(dates[index], chart.endDates[index]);
     const date = hour
-      ? fine
-        ? `${dateLabel(hour.date)} ${hour.start}–${hour.end}`
-        : `${dateLabel(hour.date)} ${hour.start}`
+      ? `${dateLabel(hour.date)} ${hour.start}–${hour.end}`
       : period
         ? chart.period === "month"
           ? `${period}, ${dates[index].slice(0, 4)}`
@@ -347,7 +353,7 @@ function trend(chart: ChartData, width: number, props: ReportProps, other: Chart
     return label;
   }
   // Preserve a wide hover target without turning the first hour of today into a solid panel.
-  const axisHeight = fine ? 17 : small ? 15.4 : 16.8;
+  const axisHeight = hours ? 17 : small ? 15.4 : 16.8;
   const barWidth = Math.min(23, step * 0.8, Math.max(10, step * (fine || limit ? 0.55 : 0.49)));
   const keyAt = (i: number) => (hours ? "hour." + hours[i].startMs : "day." + dates[i]);
   const bars = dates.map((_, index) => {
@@ -488,15 +494,14 @@ function trend(chart: ChartData, width: number, props: ReportProps, other: Chart
     },
     [
       ui.row({ w: contentWidth, h: height }, bars),
-      hours && fine
-        ? hourAxis(hours, step, dark)
+      hours
+        ? hourAxis(hours, step, dark, scrollLeft, plot)
         : ui.row(
             { w: contentWidth, h: axisHeight },
             ticks.map((i) => {
               const month = i > 0 && dates[i].slice(0, 7) !== dates[i - 1].slice(0, 7);
-              const text = hours
-                ? hours[i].start.slice(0, 5)
-                : chart.period === "month"
+              const text =
+                chart.period === "month"
                   ? `${months[Number(dates[i].slice(5, 7)) - 1]} ’${dates[i].slice(2, 4)}`
                   : !denseDays || !i || month
                     ? dateLabel(dates[i])
@@ -793,7 +798,15 @@ function breakdown({
         row ? formatTokens(row.tokens) : t("view.tokens"),
         row ? formatCount(row.tokens) : undefined,
       ),
-      number("cost", cost),
+      number(
+        "cost",
+        cost,
+        row?.unpricedTokens
+          ? row.unpricedTokens >= row.tokens
+            ? "Pricing unavailable"
+            : estimate(cost, row.tokens, row.unpricedTokens)
+          : undefined,
+      ),
     ];
   }
   function label(row: DetailRow, child: boolean) {
