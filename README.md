@@ -2,7 +2,7 @@
 
 See how much quota you have left and when it resets, right in the OpenCode session header.
 
-<img src="docs/limits.svg" alt="Example account with 74% of the five-hour limit and 38% of the weekly limit remaining" width="480">
+<img src="docs/header.png" alt="OpenCode session header showing remaining five-hour and weekly quota and reset times" width="444">
 
 Click the indicator to open **Limits**. It shows the last reading while it checks
 for a new one. If you use several accounts, the header follows the active login.
@@ -15,6 +15,11 @@ window with local clock-hour boundaries. Hover over a bar for its exact range.
 **Model** combines recognized aliases for the same release. Choose **Provider**
 to compare routes. Costs are estimated separately for each route and can differ
 from your bill, especially on a subscription.
+
+<p>
+  <img src="docs/limits.png" width="47%" align="top" alt="Limits showing two OpenAI accounts and a Vercel AI Gateway balance">
+  <img src="docs/usage.png" width="47%" align="top" alt="Usage over seven days with daily token totals and estimated API costs by model">
+</p>
 
 ## Install
 
